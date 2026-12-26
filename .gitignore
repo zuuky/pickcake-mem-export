@@ -1,0 +1,8 @@
+_test*/
+_diag*
+导出结果/
+bin/
+obj/
+*.user
+*.pdb
+*.obj

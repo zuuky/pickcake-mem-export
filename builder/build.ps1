@@ -1,0 +1,14 @@
+$ErrorActionPreference = "Stop"
+$here = Split-Path -Parent $MyInvocation.MyCommand.Path
+$csc = Join-Path $env:WINDIR "Microsoft.NET\Framework64\v4.0.30319\csc.exe"
+if (-not (Test-Path -LiteralPath $csc)) { throw "未找到 .NET Framework 4.x 的 csc.exe：$csc" }
+$sources = @("NativeMemory.cs","ImageModel.cs","PixCakeMeta.cs","AutoScanner.cs","ScreenReference.cs","OriginalReference.cs","ExportService.cs","MainForm.cs","MainForm.Logic.cs","Program.cs") | ForEach-Object { Join-Path $here $_ }
+$out = Join-Path (Split-Path -Parent $here) "PixCakeMemExport.exe"
+& $csc /nologo /target:winexe /platform:x64 /optimize+ /codepage:65001 /win32manifest:"$here\app.manifest" /win32icon:"$here\app.ico" /out:$out /r:System.dll /r:System.Core.dll /r:System.Drawing.dll /r:System.Windows.Forms.dll $sources
+if ($LASTEXITCODE -ne 0) { throw "编译失败，退出码 $LASTEXITCODE" }
+# Work directories managed by sandboxed tools may inherit a Low integrity label.
+# Set Medium so the exported exe can run normally and read the PixCake process.
+& icacls $out /setintegritylevel Medium | Out-Null
+$exe = Get-Item -LiteralPath $out
+Write-Host ("已生成：" + $exe.FullName)
+Write-Host ("大小：" + $exe.Length + " 字节，SHA256：" + (Get-FileHash -LiteralPath $out -Algorithm SHA256).Hash)
