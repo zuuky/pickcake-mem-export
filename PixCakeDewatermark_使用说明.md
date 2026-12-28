@@ -1,6 +1,6 @@
-# PixCakeDewatermark.exe 使用说明（v1.0.4）
+# PixCakeDewatermark.exe 使用说明（v1.1）
 
-专门去除 PixCake 10.0.5.x 预览水印的独立命令行程序。它处理已经导出的带水印图片（例如主程序在旧版本/导错候选时留下的水印图）。
+专门去除 PixCake 10.0.5.x 预览水印的独立程序（图形界面 + 命令行）。它处理已经导出的带水印图片（例如主程序在旧版本/导错候选时留下的水印图）。
 
 ## 原理（针对你截图里的菱形平铺水印）
 
@@ -15,26 +15,27 @@ PixCake 10.0.5.x 的编辑预览会在整张画面叠一层浅色半透明、平
 
 ## 使用方法
 
-1. 保持 PixCake 10.0.5.x 打开当前这张照片（内存中至少要有无水印原图 A；带水印原图 D 若已被 PixCake 覆盖，程序会自动使用 `watermark_templates` 中按原图 SHA-256+尺寸保存的模板）。
-2. 打开 PowerShell 或 cmd，运行：
+### 图形界面（推荐）
+
+1. 保持 PixCake 10.0.5.x 打开当前这张照片；内存中要有无水印原图 A。带水印原图 D 若已被 PixCake 覆盖，程序会自动使用 `watermark_templates` 中按原图 SHA-256+尺寸保存的模板。
+2. 双击 `PixCakeDewatermark.exe`（不带参数）。
+3. 点“上传带水印图片”，选择主程序导出的带水印 PNG（例如 2000×3000 预览尺寸）。
+4. 点“上传原图”，选择这张照片的相机原图 JPG（例如 4000×6000）。程序会按原图自动推算预览层级尺寸，不再要求输入图等于原图尺寸。
+5. 确认输出位置，点击“开始去除水印”。界面会实时打印日志：原图/扫描尺寸、输入尺寸、A/D 是否找到、错误原因；完整日志同时写到输出目录 `pixcake_dewatermark.log`。
+6. 成功会生成无水印 PNG 并打印像素 SHA-256。失败时直接看运行日志：例如缺少带水印原图 D、缺少已保存模板、输入尺寸不对、输入图片不存在等。
+
+### 命令行
 
 ```text
 PixCakeDewatermark.exe --input "带水印的导出图.png" --original "原图.jpg" --out "无水印.png"
 ```
 
-3. 成功后会打印像素 SHA-256，并写出无损 PNG。
-
-参数：
-- `--input`：必填，已经导出的带水印图片（PNG/JPG/BMP）；
-- `--original`：必填，原图 JPG/PNG 等；程序用它的尺寸和内容确认同一照片；
-- `--out`：必填，输出的无水印 PNG；
-- `--threshold N`：可选，默认 15；
-- `--pid N`：可选，指定 `pixcake.exe`；默认选内存占用最大的。
+仍支持 `--input`、`--original`、`--out`、`--threshold N`（默认 15）、`--pid N`。命令行输出同样会写到输出目录的 `pixcake_dewatermark.log`。
 
 ## 限制
 
 - 需要 PixCake 还在运行，且内存中能扫描到当前图片的无水印原图 A；带水印原图 D 可以来自内存，也可以来自随程序保存的 `watermark_templates` 模板。程序只读内存，不修改任何内容。
-- 输入图片尺寸必须与当前内存中的原图一致。只支持 PixCake 10.0.5.x 的颜色 24-bit RGB 预览。
+- 输入图片必须是 PixCake 的**预览层级尺寸**（程序按原图自动推算：最长边 3000；例如 4000×6000 原图 → 2000×3000 导出图）。原图只用于匹配，不是待去水印图。只支持 PixCake 10.0.5.x 的颜色 24-bit RGB 预览。
 - 这是专门针对当前预览水印的像素反算，不是通用去水印；水印样式或叠加方式变了会失效。
 - 若只拿到带水印图片而 PixCake 已关闭、内存参照已不存在，本程序无法处理（会提示缺少 A/D 参照）。
 
@@ -47,8 +48,9 @@ PixCakeDewatermark.exe --input "带水印的导出图.png" --original "原图.jp
 
 ## 文件与构建
 
-- 版本：v1.0.4.0
-- 文件：`PixCakeDewatermark.exe`（46,592 字节）
-- SHA-256：`8160F7C4F176E17D444183C3DE863B36CEF9663A92371DB9E24EF9272FC101D2`
-- 源码：`watermark_remover\DewatermarkProgram.cs`，复用 `builder` 中只读扫描与还原核心。
+- 版本：v1.1.0.0
+- 文件：`PixCakeDewatermark.exe`（62,464 字节）
+- SHA-256：`0A656E605280AAD58A7D30958EAAA127C8C87F7AF14404C0C77517BABD1D59B1`
+- 源码：`watermark_remover\DewatermarkProgram.cs`、`DewatermarkEngine.cs`、`DewatermarkForm.cs`，复用 `builder` 中只读扫描与还原核心。
+- v1.1 修复：支持拖放/上传文件图形界面；按原图推算 2000×3000 扫描层级（不再误拿 4000×6000 原图尺寸去匹配）；输入尺寸不匹配/缺少 A/D 时打印明确原因并保存日志。
 - 构建：`powershell -ExecutionPolicy Bypass -File .\watermark_remover\build.ps1`
