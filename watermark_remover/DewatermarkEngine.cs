@@ -149,7 +149,7 @@ namespace PixCakeMemExport
         private static bool RunCore(string input, string original, string output, double threshold, int pid,
             Action<string> L, Action<int, string> progress, Func<bool> cancelled, bool markOnly)
         {
-            L("===== PixCake 预览水印去除 v1.2.3 =====");
+            L("===== PixCake 预览水印去除 v1.2.4 =====");
             L("时间: " + DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss"));
             L("输入带水印图片: " + (string.IsNullOrEmpty(input) ? "(空)" : Path.GetFullPath(input)));
             if (string.IsNullOrEmpty(input) || !File.Exists(input)) { L("失败：输入图片不存在。"); return false; }
@@ -163,19 +163,20 @@ namespace PixCakeMemExport
             L("输入图片尺寸: " + iw.ToString() + "×" + ih.ToString());
 
             // v1.2: The dark watermark on this PC can be removed WITHOUT D and without
-            // the original/PixCake. Use the embedded generic template for 2000×3000 previews.
+            // the original/PixCake. Use the embedded generic templates for previews.
+            bool canMark = (iw == 2000 && ih == 3000) || (iw == 2160 && ih == 2880);
+            if (markOnly)
+            {
+                if (!canMark) { L("失败：红框标记目前支持 2000×3000 或 2160×2880 预览图。"); return false; }
+                L("模式: 只标记水印位置（红框），不修改图片像素；不依赖原图/D/PixCake。");
+                return SaveMarked(inputRgb, iw, ih, output, L);
+            }
             if (iw == 2000 && ih == 3000)
             {
-                if (markOnly)
-                {
-                    L("模式: 只标记水印位置（红框），不修改图片像素；不依赖原图/D/PixCake。");
-                    return SaveMarked(inputRgb, iw, ih, output, L);
-                }
                 L("去水印方式: 内置通用深色水印模板（不依赖原图、不依赖水印参照 D、不要求 PixCake 运行）");
                 L("说明：已跳过 A/D 精确反算，直接根据上传图片自身的水印对比度估计透明度并反向淡化。");
                 return SaveGeneric(inputRgb, iw, ih, output, L);
             }
-            if (markOnly) { L("失败：红框标记当前只支持 2000×3000 预览图。"); return false; }
 
             if (string.IsNullOrEmpty(original) || !File.Exists(original))
             { L("失败：输入不是 2000×3000，通用模板不适用；需要上传原图、保持 PixCake 运行以使用 A/D 精确方式。"); return false; }

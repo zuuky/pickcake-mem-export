@@ -5,8 +5,8 @@ using System.Windows.Forms;
 
 [assembly: System.Reflection.AssemblyTitle("PixCake Preview Watermark Remover")]
 [assembly: System.Reflection.AssemblyDescription("GUI and CLI remove the tiled preview watermark from PixCake 10.0.5.x exports using clean and watermarked original references.")]
-[assembly: System.Reflection.AssemblyVersion("1.2.3.0")]
-[assembly: System.Reflection.AssemblyFileVersion("1.2.3.0")]
+[assembly: System.Reflection.AssemblyVersion("1.2.4.0")]
+[assembly: System.Reflection.AssemblyFileVersion("1.2.4.0")]
 
 namespace PixCakeMemExport
 {
@@ -28,7 +28,7 @@ namespace PixCakeMemExport
 
         private static string Usage()
         {
-            return "PixCakeDewatermark.exe 1.2.3 - 去除当前 PixCake 10.0.5.x 的预览水印\n\n" +
+            return "PixCakeDewatermark.exe 1.2.4 - 去除当前 PixCake 10.0.5.x 的预览水印\n\n" +
                 "不带任何参数启动图形界面：选择带水印的导出图、输出位置，点击“开始去除水印”。\n" +
                 "勾选“只标记水印位置（红框）”则只输出带红框的预览图，不修改照片像素。\n" +
                 "2000×3000 的预览图使用内置通用深色水印模板，不需要原图、不需要 PixCake、不依赖 D。\n\n" +
@@ -40,7 +40,7 @@ namespace PixCakeMemExport
                 "  --out       输出的无水印 PNG 路径。\n" +
                 "  --pid N     可选：指定 pixcake.exe 进程号；默认选内存占用最大的实例。\n" +
                 "  --threshold N  可选：原图匹配阈值百分比，默认 15。\n\n" +
-                "v1.2.3: 2000×3000 图片使用内置通用深色水印模板（不依赖 D/PixCake/原图）；--mark-only 只画红框标记水印位置。失败日志会写出来。";
+                "v1.2.4: 2000×3000 图片使用内置通用深色水印模板（不依赖 D/PixCake/原图）；--mark-only 只画红框标记水印位置。失败日志会写出来。";
         }
 
         [DllImport("kernel32.dll")]

@@ -15,7 +15,12 @@ namespace PixCakeMemExport
     // its local background), so no D (and no PixCake process) is needed at runtime.
     internal static class GenericWatermarkRemover
     {
-        private const string MaskResource = "PixCakeMemExport.watermark_mask_2000x3000.png";
+        private static string MaskResourceFor(int width, int height)
+        {
+            if (width == 2000 && height == 3000) return "PixCakeMemExport.watermark_mask_2000x3000.png";
+            if (width == 2160 && height == 2880) return "PixCakeMemExport.watermark_mask_2160x2880.png";
+            return null;
+        }
 
         public static byte[] TryRemove(byte[] input, int width, int height, out string info)
         {
@@ -68,8 +73,8 @@ namespace PixCakeMemExport
         public static byte[] CreateMarked(byte[] input, int width, int height, out string info)
         {
             info = "";
-            if (width != 2000 || height != 3000)
-            { info = "红框标记也只支持 2000×3000 预览图。"; return null; }
+            if ((width != 2000 || height != 3000) && (width != 2160 || height != 2880))
+            { info = "红框标记目前支持 2000×3000 和 2160×2880 预览图（实际 " + width.ToString() + "×" + height.ToString() + "）。"; return null; }
             if (input == null || input.Length != width * height * 3) { info = "输入像素长度不正确。"; return null; }
             bool[] mask = BuildMask(width, height);
             if (mask == null) { info = "内置水印位置模板缺失或读取失败。"; return null; }
@@ -140,7 +145,9 @@ namespace PixCakeMemExport
         {
             try
             {
-                using (Stream s = Assembly.GetExecutingAssembly().GetManifestResourceStream(MaskResource))
+                string resourceName = MaskResourceFor(width, height);
+                if (resourceName == null) return null;
+                using (Stream s = Assembly.GetExecutingAssembly().GetManifestResourceStream(resourceName))
                 {
                     if (s == null) return null;
                     using (Bitmap source = new Bitmap(s))

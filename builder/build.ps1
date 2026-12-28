@@ -6,8 +6,10 @@ $sources = @("NativeMemory.cs","ImageModel.cs","PixCakeMeta.cs","AutoScanner.cs"
 $sources += (Join-Path (Split-Path -Parent $here) "watermark_remover\GenericWatermarkRemover.cs")
 $mask = Join-Path (Split-Path -Parent $here) "watermark_templates\generic_dark_watermark_mask_2000x3000.png"
 $resource = $mask + ",PixCakeMemExport.watermark_mask_2000x3000.png"
+$mask2 = Join-Path (Split-Path -Parent $here) "watermark_templates\generic_dark_watermark_mask_2160x2880.png"
+$resource2 = $mask2 + ",PixCakeMemExport.watermark_mask_2160x2880.png"
 $out = Join-Path (Split-Path -Parent $here) "PixCakeMemExport.exe"
-& $csc /nologo /target:winexe /platform:x64 /optimize+ /codepage:65001 /win32manifest:"$here\app.manifest" /win32icon:"$here\app.ico" /out:$out /r:System.dll /r:System.Core.dll /r:System.Drawing.dll /r:System.Windows.Forms.dll "/resource:$resource" $sources
+& $csc /nologo /target:winexe /platform:x64 /optimize+ /codepage:65001 /win32manifest:"$here\app.manifest" /win32icon:"$here\app.ico" /out:$out /r:System.dll /r:System.Core.dll /r:System.Drawing.dll /r:System.Windows.Forms.dll "/resource:$resource" "/resource:$resource2" $sources
 if ($LASTEXITCODE -ne 0) { throw "编译失败，退出码 $LASTEXITCODE" }
 # Work directories managed by sandboxed tools may inherit a Low integrity label.
 # Set Medium so the exported exe can run normally and read the PixCake process.
