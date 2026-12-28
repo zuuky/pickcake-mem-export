@@ -38,7 +38,8 @@ namespace PixCakeMemExport
             double originalThreshold = originalThresholdPercent * 255.0 / 100.0;
             progress("正在枚举可读内存区域...", 1, 100);
             ScanResult fallback = null;
-            string[] formatNames = new string[] { "RGBA32", "RGB24" };
+            // Current supported PixCake (10.0.5.x) stores its preview cache as RGB24 only.
+            string[] formatNames = new string[] { "RGB24" };
             // Pass 0 uses the strict seam limits tuned for low-detail studio photos.
             // Pass 1 retries with limits that also admit detailed night/city photos.
             // A genuine buffer is still required to form the dominant photo cluster.
@@ -74,34 +75,22 @@ namespace PixCakeMemExport
                     bool trusted = !hasReference || r.OriginalMatched || r.ScreenMatched;
                     if (r.AutoSucceeded && trusted)
                     {
-                        if (originalRef != null && r.Groups.Count <= 1)
-                        {
-                            // This layout contains only the unedited original cache (or a
-                            // single unpaired version). The edited c_p_f_e preview can be
-                            // stored in the OTHER pixel layout, so do not return yet; keep
-                            // this as fallback and inspect the remaining layout too.
-                            progress("已找到原图缓存，继续检查另一像素布局中的编辑版本...", 96, 100);
-                        }
-                        else
-                        {
-                            progress("分析完成。", 100, 100);
-                            if (fallback != null) ReleaseCandidateData(fallback);
-                            return r;
-                        }
+                        progress("分析完成。", 100, 100);
+                        if (fallback != null) ReleaseCandidateData(fallback);
+                        return r;
                     }
                     if (r.AutoSucceeded && !trusted)
                     {
                         // An uploaded original / screen window did NOT confirm this candidate.
                         // Do not let a statistical guess stop scanning the other pixel layout;
                         // keep it only as a non-successful fallback for inspection.
-                        progress("参照图未确认此候选，继续尝试另一种像素布局...", 95, 100);
+                        progress("参照图未确认此候选...", 95, 100);
                         if (r.Best != null) r.Best.IsBest = false;
                         r.Best = null; r.Original = null; r.CleanCandidate = null; r.AutoSucceeded = false;
-                        r.Summary = "内存中找到了候选，但没有候选通过上传原图/当前屏幕画面确认；继续检查另一布局。";
+                        r.Summary = "内存中找到了候选，但没有候选通过上传原图/当前屏幕画面确认。";
                     }
 
-                    // No usable result in this layout, e.g. PixCake switched back to RGB24 for a
-                    // different picture. Keep the richer fallback and try the other pixel layout.
+                    // Keep the fallback candidate list for diagnosis when the reference was not confirmed.
                     if (fallback == null || r.Groups.Count > fallback.Groups.Count)
                     {
                         if (fallback != null) ReleaseCandidateData(fallback);
@@ -112,7 +101,7 @@ namespace PixCakeMemExport
             }
             if (fallback != null)
             {
-                fallback.Summary += "（RGBA32 与 RGB24 布局均未自动匹配）";
+                fallback.Summary += "（当前版本 RGB24 布局未自动匹配）";
                 progress("分析完成。", 100, 100);
                 return fallback;
             }
@@ -645,6 +634,44 @@ namespace PixCakeMemExport
                 return;
             }
             int n = res.Groups.Count;
+            if (originalRef != null && res.OriginalMatched)
+            {
+                // PixCake 10.0.5.x keeps its current preview in RGB24 without a watermark
+                // overlay. All clusters kept above resemble the uploaded original; the
+                // edited preview (when present) is the confirmed outlier with the largest
+                // original error. With a single cluster we can simply return that cache.
+                ImageGroup chosen = null;
+                double chosenOriginalScore = double.MinValue;
+                foreach (ImageGroup g in res.Groups)
+                {
+                    double sc = originalRef.MatchScore(SamplePhotoSignature(g.Rep.Rgb, width, height));
+                    if (sc < originalThreshold && sc > chosenOriginalScore) { chosen = g; chosenOriginalScore = sc; }
+                }
+                if (chosen == null) chosen = res.Groups[0];
+                res.Best = chosen;
+                chosen.IsBest = true;
+                bool hasEdited = res.Groups.Count > 1;
+                foreach (ImageGroup g in res.Groups)
+                {
+                    if (g == chosen)
+                    {
+                        g.Role = hasEdited ? "已编辑（原图确认，推荐）" : "当前缓存（推荐）";
+                        g.Note = hasEdited
+                            ? "原图确认范围内的最新编辑预览；原图误差 " + (chosenOriginalScore * 100.0 / 255.0).ToString("F2", CultureInfo.InvariantCulture) + "%，逐字节一致副本 " + chosen.Members.Count.ToString() + " 个"
+                            : "当前图片的完整照片缓存；逐字节一致副本 " + chosen.Members.Count.ToString() + " 个";
+                    }
+                    else
+                    {
+                        g.Role = "其他编辑阶段";
+                        g.Note = "同样接近上传原图，但不是当前推荐预览；逐字节一致副本 " + g.Members.Count.ToString() + " 个";
+                    }
+                }
+                res.AutoSucceeded = true;
+                res.Summary = hasEdited
+                    ? "自动识别成功（原图确认的编辑版本）：推荐 " + chosen.Rep.AddressHex + "（" + chosen.Rep.DimensionText + "）。"
+                    : "自动识别成功：找到当前图片的完整照片缓存 " + chosen.Rep.AddressHex + "（" + chosen.Rep.DimensionText + "）。";
+                return;
+            }
             if (n == 1 && res.Groups[0].Members.Count >= 2)
             {
                 // c_p_f_o original-only pictures often have one byte-identical cache

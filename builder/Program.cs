@@ -11,8 +11,8 @@ using System.Windows.Forms;
 [assembly: AssemblyTitle("PixCake 内存图片导出器")]
 [assembly: AssemblyDescription("从 PixCake 进程内存缓存中提取已编辑图片，支持自动识别和手动参数")]
 [assembly: AssemblyProduct("PixCakeMemExport")]
-[assembly: AssemblyVersion("2.8.0.0")]
-[assembly: AssemblyFileVersion("2.8.0.0")]
+[assembly: AssemblyVersion("2.9.0.0")]
+[assembly: AssemblyFileVersion("2.9.0.0")]
 
 namespace PixCakeMemExport
 {
@@ -73,7 +73,6 @@ namespace PixCakeMemExport
                     logLine("  --auto --original PATH [--original-threshold N] [--pid N] [--out DIR] [--name PREFIX] [--no-jpg] [--no-before] [--no-report] [--overwrite] [--log FILE]");
                     logLine("    --original PATH  必填：当前图片的原图文件；程序由此推算扫描尺寸，不读取缓存元数据");
                     logLine("    --original-threshold N  匹配阈值百分比，默认 10；匹配误差 < N% 的候选才纳入同源家族");
-                    logLine("    --prefer-clean  新版 10.2.5 下改选最接近当前预览的干净阶段（不含水印，但不是完整当前状态）");
                     logLine("不带参数启动则打开图形界面。");
                     exit = 0;
                 }
@@ -120,7 +119,6 @@ namespace PixCakeMemExport
                         if (hidden > 0) logLine("  （另有 " + hidden + " 个明显无关的其它缓存图像已省略）");
                         if (!r.AutoSucceeded || r.Best == null) throw new Exception("自动识别未能确认当前编辑版本；请使用 --manual 指定地址或从 GUI 的候选列表中选择。");
                         ImageGroup chosen = r.Best;
-                        if (HasArg(args, "--prefer-clean") && r.CleanCandidate != null) chosen = r.CleanCandidate;
                         Candidate img = chosen.Rep;
                         ExportOptions opt = new ExportOptions();
                         opt.OutputDirectory = outDir;

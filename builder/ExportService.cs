@@ -168,9 +168,7 @@ namespace PixCakeMemExport
             sb.AppendLine("图像尺寸：" + image.Width.ToString() + " × " + image.Height.ToString() + "，格式：" + image.Format);
             sb.AppendLine("读取地址：" + image.AddressHex + (image.FromManual ? "（手动参数）" : "（自动扫描）"));
             sb.AppendLine("像素 SHA-256：" + result.PixelSha256);
-            sb.AppendLine("说明：导出的是内存中的 RGB 预览/编辑缓存，不是重新编码的屏幕截图，也不含预览水印叠加层（若所选为干净层）。");
-            if (!string.IsNullOrEmpty(opt.SourceDescription) && opt.SourceDescription.StartsWith("带水印"))
-                sb.AppendLine("注意：所选源为带屏幕预览水印的当前编辑缓存，本 PNG/JPG 图像含预览水印。若需无水印，请用 --prefer-clean 或从候选列表选择干净缓存（可能只是最接近的编辑阶段，并非完整当前编辑状态）。");
+            sb.AppendLine("说明：导出的是当前支持的 PixCake 10.0.5.x 内存中的 RGB 预览/编辑缓存，是程序直接读取像素的无损 PNG，不是重新编码的屏幕截图；该版本预览缓存不含预览水印。");
             sb.AppendLine();
             sb.AppendLine("文件：");
             foreach (string f in result.Files) sb.AppendLine("  " + f);
