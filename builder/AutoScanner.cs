@@ -632,8 +632,8 @@ namespace PixCakeMemExport
                 if (editedBeforeClean == null || g.OriginalError > editedBeforeClean.OriginalError) editedBeforeClean = g;
             }
             if (editedBeforeClean == null || editedBeforeClean == cleanBase) return false;
-            // Find a lower-error watermarked copy of the original. Its diff from the clean
-            // original is small-amplitude, sparse and spread over the whole frame.
+            // Find the watermarked copy of the original. The mask is learned from the
+            // reference frames themselves, never from the amount of the user edit.
             foreach (ImageGroup g in res.Groups)
             {
                 if (g == cleanBase || g == editedBeforeClean) continue;
@@ -649,14 +649,12 @@ namespace PixCakeMemExport
                 if (g == cleanBase || g == watermarkReference) continue;
                 byte[] cleaned = RemoveWhiteWatermark(g.Rep.Rgb, cleanBase.Rep.Rgb, watermarkReference.Rep.Rgb);
                 if (cleaned == null) continue;
-                DiffInfo before = ImageMath.ComputeDiff(cleanBase.Rep.Rgb, g.Rep.Rgb, width, height);
-                DiffInfo after = ImageMath.ComputeDiff(cleanBase.Rep.Rgb, cleaned, width, height);
-                // Accept any full-frame edit (even a large one) when the inverse watermark
-                // transform strictly reduces its distance to the clean original. This removes
-                // the logo even when real local edits cover far more than 5% of the frame.
-                if (before == null || after == null) continue;
-                if (before.FracGt2 < 0.001 || before.CovX < 0.85 || before.CovY < 0.85) continue;
-                if (after.SumAbs >= before.SumAbs) continue;
+                // Decide only by whether the watermark-shaped correlation disappears.
+                // Do not use edit area, changed-pixel count, or edit magnitude as a gate:
+                // those describe the user edit, not whether the watermark layer is present.
+                double beforeCorr = WatermarkCorrelation(g.Rep.Rgb, cleanBase.Rep.Rgb, watermarkReference.Rep.Rgb);
+                double afterCorr = WatermarkCorrelation(cleaned, cleanBase.Rep.Rgb, watermarkReference.Rep.Rgb);
+                if (Math.Abs(afterCorr) >= Math.Abs(beforeCorr) - 0.02) continue;
                 string newHash = ImageMath.Sha256Hex(cleaned);
                 foreach (Candidate c in g.Members) { c.Rgb = cleaned; c.Hash = newHash; c.Dewatermarked = true; }
                 g.Hash = newHash;
@@ -664,6 +662,26 @@ namespace PixCakeMemExport
                 restored = true;
             }
             return restored;
+        }
+
+        // Pearson correlation of a candidate's per-channel difference from the clean
+        // original against the reference watermark difference (also on mask pixels only).
+        // Watermarked candidates correlate positively; clean originals do not improve
+        // when the inverse is applied.
+        private static double WatermarkCorrelation(byte[] candidate, byte[] cleanOriginal, byte[] watermarkedOriginal)
+        {
+            long n = 0; double sx = 0, sy = 0, sxx = 0, syy = 0, sxy = 0;
+            for (int i = 0; i < candidate.Length; i++)
+            {
+                int w = watermarkedOriginal[i] - cleanOriginal[i];
+                if (Math.Abs(w) < 2) continue;
+                int d = candidate[i] - cleanOriginal[i];
+                sx += d; sy += w; sxx += (double)d * d; syy += (double)w * w; sxy += (double)d * w; n++;
+            }
+            if (n < 1000) return 0;
+            double vx = n * sxx - sx * sx, vy = n * syy - sy * sy;
+            if (vx <= 0 || vy <= 0) return 0;
+            return (n * sxy - sx * sy) / Math.Sqrt(vx * vy);
         }
 
         private static bool HasNearIdenticalSpreadNeighbours(DiffInfo[,] diffs, int n, int bestIdx)
