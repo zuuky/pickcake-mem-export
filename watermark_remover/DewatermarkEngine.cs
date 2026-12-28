@@ -149,16 +149,30 @@ namespace PixCakeMemExport
         private static bool RunCore(string input, string original, string output, double threshold, int pid,
             Action<string> L, Action<int, string> progress, Func<bool> cancelled)
         {
-            L("===== PixCake 预览水印去除 v1.1.1 =====");
+            L("===== PixCake 预览水印去除 v1.2.0 =====");
             L("时间: " + DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss"));
             L("输入带水印图片: " + (string.IsNullOrEmpty(input) ? "(空)" : Path.GetFullPath(input)));
             if (string.IsNullOrEmpty(input) || !File.Exists(input)) { L("失败：输入图片不存在。"); return false; }
-            L("原图（匹配用）: " + (string.IsNullOrEmpty(original) ? "(空)" : Path.GetFullPath(original)));
-            if (string.IsNullOrEmpty(original) || !File.Exists(original)) { L("失败：原图文件不存在。"); return false; }
             if (string.Equals(Path.GetFullPath(input), Path.GetFullPath(output), StringComparison.OrdinalIgnoreCase))
             { L("失败：输出路径不能和输入图片相同。"); return false; }
+            L("原图（可选，匹配用）: " + (string.IsNullOrEmpty(original) ? "(未提供)" : Path.GetFullPath(original)));
             L("输出: " + Path.GetFullPath(output));
             L("阈值: " + threshold.ToString("0.##", CultureInfo.InvariantCulture) + "%");
+            int iw, ih;
+            byte[] inputRgb = LoadRgb24(input, out iw, out ih);
+            L("输入图片尺寸: " + iw.ToString() + "×" + ih.ToString());
+
+            // v1.2: The dark watermark on this PC can be removed WITHOUT D and without
+            // the original/PixCake. Use the embedded generic template for 2000×3000 previews.
+            if (iw == 2000 && ih == 3000)
+            {
+                L("去水印方式: 内置通用深色水印模板（不依赖原图、不依赖水印参照 D、不要求 PixCake 运行）");
+                L("说明：已跳过 A/D 精确反算，直接根据上传图片自身的水印对比度估计透明度并反向淡化。");
+                return SaveGeneric(inputRgb, iw, ih, output, L);
+            }
+
+            if (string.IsNullOrEmpty(original) || !File.Exists(original))
+            { L("失败：输入不是 2000×3000，通用模板不适用；需要上传原图、保持 PixCake 运行以使用 A/D 精确方式。"); return false; }
 
             OriginalReference origRef = OriginalReference.Load(original);
             PreviewMeta meta = PixCakeMeta.InferFromOriginal(original, origRef.Width, origRef.Height);
@@ -166,9 +180,6 @@ namespace PixCakeMemExport
             int scanW = meta.Width, scanH = meta.Height;
             L("原图尺寸: " + origRef.Width.ToString() + "×" + origRef.Height.ToString());
             L("按原图推算的扫描尺寸: " + scanW.ToString() + "×" + scanH.ToString());
-            int iw, ih;
-            byte[] inputRgb = LoadRgb24(input, out iw, out ih);
-            L("输入图片尺寸: " + iw.ToString() + "×" + ih.ToString());
             if (iw != scanW || ih != scanH)
             {
                 L("失败：输入图片尺寸与当前预览层级不一致。需要 " + scanW.ToString() + "×" + scanH.ToString() + "，实际 " + iw.ToString() + "×" + ih.ToString() + "。");
@@ -231,6 +242,35 @@ namespace PixCakeMemExport
                 L("像素 SHA-256：" + ImageMath.Sha256Hex(cleanRgb));
                 return true;
             }
+        }
+
+        private static bool SaveGeneric(byte[] inputRgb, int iw, int ih, string output, Action<string> L)
+        {
+            string info;
+            byte[] clean = GenericWatermarkRemover.TryRemove(inputRgb, iw, ih, out info);
+            if (!string.IsNullOrEmpty(info)) L(info);
+            if (clean == null) { L("失败：通用去水印没有生成结果。"); return false; }
+            try
+            {
+                string outDir = Path.GetDirectoryName(output);
+                if (!string.IsNullOrEmpty(outDir)) Directory.CreateDirectory(outDir);
+                using (Bitmap bmp = ImageMath.CreateBitmapFromRgb(clean, iw, ih)) bmp.Save(output, ImageFormat.Png);
+            }
+            catch (UnauthorizedAccessException ex)
+            {
+                L("失败：输出文件写入被拒绝：" + Path.GetFullPath(output));
+                L("原因：" + ex.Message);
+                L("请点击“选择输出位置”改到可写目录（例如 D:\\安装包\\导出结果）。");
+                return false;
+            }
+            catch (Exception ex)
+            {
+                L("失败：输出 PNG 写入失败：" + ex.Message);
+                return false;
+            }
+            L("成功：已写入无水印 PNG：" + Path.GetFullPath(output));
+            L("像素 SHA-256：" + ImageMath.Sha256Hex(clean));
+            return true;
         }
     }
 }

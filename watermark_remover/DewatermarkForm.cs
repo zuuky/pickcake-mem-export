@@ -69,7 +69,7 @@ namespace PixCakeMemExport
             title.Font = new Font("Microsoft YaHei UI", 15F, FontStyle.Bold, GraphicsUnit.Point);
             title.ForeColor = Color.White; header.Controls.Add(title);
             Label ver = new Label();
-            ver.Text = "v1.1.1"; ver.AutoSize = true; ver.Location = new Point(1035, 16);
+            ver.Text = "v1.2"; ver.AutoSize = true; ver.Location = new Point(1035, 16);
             ver.Font = new Font("Segoe UI", 10F, FontStyle.Bold, GraphicsUnit.Point); ver.ForeColor = Color.FromArgb(142, 174, 214);
             header.Controls.Add(ver);
             Label sub = new Label();
@@ -84,11 +84,11 @@ namespace PixCakeMemExport
             btnPickInput = MakeButton("上传带水印图片...", 880, 94, 205, 30);
             btnPickInput.Click += delegate { PickInput(); }; Controls.Add(btnPickInput);
 
-            Controls.Add(MakeLabel("2. 上传这张照片的原始原图（用于从内存确认同一照片并寻找 A/D 参照；例如 4000×6000 JPG）", 18, 137, 1050, 22));
+            Controls.Add(MakeLabel("2. 原图（可选；仅旧 A/D 精确方式需要。2000×3000 预览可直接通用去水印，不需要原图/不需要 D）", 18, 137, 1050, 22));
             txtOriginal = MakePathBox(18, 161, 850);
             txtOriginal.DragDrop += delegate(object s, DragEventArgs e) { DropFile(s, e, false); };
             Controls.Add(txtOriginal);
-            btnPickOriginal = MakeButton("上传原图...", 880, 159, 205, 30);
+            btnPickOriginal = MakeButton("选择原图（可选）...", 880, 159, 205, 30);
             btnPickOriginal.Click += delegate { PickOriginal(); }; Controls.Add(btnPickOriginal);
 
             Controls.Add(MakeLabel("3. 输出无水印 PNG", 18, 202, 200, 22));
@@ -218,7 +218,7 @@ namespace PixCakeMemExport
             if (busy) return;
             string input = txtInput.Text.Trim(); string original = txtOriginal.Text.Trim(); string output = txtOutput.Text.Trim();
             if (!File.Exists(input)) { MessageBox.Show(this, "请先上传带水印图片。", "缺少输入", MessageBoxButtons.OK, MessageBoxIcon.Warning); return; }
-            if (!File.Exists(original)) { MessageBox.Show(this, "请先上传对应原图。", "缺少原图", MessageBoxButtons.OK, MessageBoxIcon.Warning); return; }
+            if (!string.IsNullOrEmpty(original) && !File.Exists(original)) { MessageBox.Show(this, "原图路径不存在。也可以清空原图，2000×3000 图片可直接通用去水印。", "原图不存在", MessageBoxButtons.OK, MessageBoxIcon.Warning); return; }
             if (string.IsNullOrEmpty(output)) { MessageBox.Show(this, "请选择输出路径。", "缺少输出", MessageBoxButtons.OK, MessageBoxIcon.Warning); return; }
             double threshold;
             if (!double.TryParse(txtThreshold.Text.Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out threshold) || threshold < 0.1 || threshold > 100.0)

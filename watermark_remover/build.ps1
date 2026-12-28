@@ -8,6 +8,7 @@ $sources = @(
   (Join-Path $here "DewatermarkProgram.cs"),
   (Join-Path $here "DewatermarkEngine.cs"),
   (Join-Path $here "DewatermarkForm.cs"),
+  (Join-Path $here "GenericWatermarkRemover.cs"),
   (Join-Path $shared "NativeMemory.cs"),
   (Join-Path $shared "ImageModel.cs"),
   (Join-Path $shared "PixCakeMeta.cs"),
@@ -16,7 +17,9 @@ $sources = @(
   (Join-Path $shared "OriginalReference.cs")
 )
 $out = Join-Path $root "PixCakeDewatermark.exe"
-& $csc /nologo /target:exe /platform:x64 /optimize+ /codepage:65001 /out:$out /r:System.dll /r:System.Core.dll /r:System.Drawing.dll /r:System.Windows.Forms.dll $sources
+$mask = Join-Path $root "watermark_templates\generic_dark_watermark_mask_2000x3000.png"
+$resource = $mask + ",PixCakeMemExport.watermark_mask_2000x3000.png"
+& $csc /nologo /target:exe /platform:x64 /optimize+ /codepage:65001 /out:$out /r:System.dll /r:System.Core.dll /r:System.Drawing.dll /r:System.Windows.Forms.dll "/resource:$resource" $sources
 if ($LASTEXITCODE -ne 0) { throw "编译失败，退出码 $LASTEXITCODE" }
 & icacls $out /setintegritylevel Medium | Out-Null
 $exe = Get-Item -LiteralPath $out

@@ -5,8 +5,8 @@ using System.Windows.Forms;
 
 [assembly: System.Reflection.AssemblyTitle("PixCake Preview Watermark Remover")]
 [assembly: System.Reflection.AssemblyDescription("GUI and CLI remove the tiled preview watermark from PixCake 10.0.5.x exports using clean and watermarked original references.")]
-[assembly: System.Reflection.AssemblyVersion("1.1.1.0")]
-[assembly: System.Reflection.AssemblyFileVersion("1.1.1.0")]
+[assembly: System.Reflection.AssemblyVersion("1.2.0.0")]
+[assembly: System.Reflection.AssemblyFileVersion("1.2.0.0")]
 
 namespace PixCakeMemExport
 {
@@ -28,18 +28,18 @@ namespace PixCakeMemExport
 
         private static string Usage()
         {
-            return "PixCakeDewatermark.exe 1.1.1 - 去除当前 PixCake 10.0.5.x 的预览水印\n\n" +
-                "不带任何参数启动图形界面：选择带水印的导出图、原图、输出位置，点击“开始去除水印”。\n\n" +
+            return "PixCakeDewatermark.exe 1.2.0 - 去除当前 PixCake 10.0.5.x 的预览水印\n\n" +
+                "不带任何参数启动图形界面：选择带水印的导出图、输出位置，点击“开始去除水印”。\n" +
+                "2000×3000 的预览图使用内置通用深色水印模板，不需要原图、不需要 PixCake、不依赖 D。\n\n" +
                 "命令行用法：\n" +
                 "  PixCakeDewatermark.exe --input \"带水印的导出图.png\" --original \"原图.jpg\" --out \"无水印.png\"\n\n" +
                 "说明：\n" +
                 "  --input     已由 PixCakeMemExport 导出的带预览水印图片（PNG/JPG/BMP，需为预览层级尺寸，例如 2000×3000）。\n" +
-                "  --original  当前图片对应的原图文件（例如 4000×6000）。程序会按原图推算预览层级，再从 PixCake 内存找 A/D 参照。\n" +
+                "  --original  可选。仅用于非 2000×3000 图片的旧 A/D 精确方式；2000×3000 通用方式不需要它。\n" +
                 "  --out       输出的无水印 PNG 路径。\n" +
                 "  --pid N     可选：指定 pixcake.exe 进程号；默认选内存占用最大的实例。\n" +
                 "  --threshold N  可选：原图匹配阈值百分比，默认 15。\n\n" +
-                "说明：去除需要无水印原图 A 和带水印原图 D（或同原图的 watermark_templates 模板）。\n" +
-                "      找不到 A/D 时程序会打印具体原因并把日志写到输出目录 pixcake_dewatermark.log。";
+                "v1.2: 2000×3000 图片使用内置通用深色水印模板（不依赖 D/PixCake/原图）；失败日志会写出来。";
         }
 
         [DllImport("kernel32.dll")]
@@ -63,7 +63,7 @@ namespace PixCakeMemExport
             string input = GetArg(args, "--input", "");
             string original = GetArg(args, "--original", "");
             string output = GetArg(args, "--out", "");
-            if (string.IsNullOrEmpty(input) || string.IsNullOrEmpty(original) || string.IsNullOrEmpty(output))
+            if (string.IsNullOrEmpty(input) || string.IsNullOrEmpty(output))
             { Console.Error.WriteLine("缺少参数。\n\n" + Usage()); return 1; }
             double threshold;
             string ts = GetArg(args, "--threshold", "15");
