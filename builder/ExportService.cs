@@ -16,6 +16,7 @@ namespace PixCakeMemExport
         public bool SaveJpeg = true;
         public bool SaveBefore = true;
         public bool SaveReport = true;
+        public bool BoxWatermarks;
         public bool Overwrite;
         public int ProcessId;
         public string SourceDescription = "";
@@ -45,7 +46,19 @@ namespace PixCakeMemExport
             baseName = StripKnownExtension(baseName);
             ExportResult result = new ExportResult();
             result.BaseName = baseName;
-            result.PixelSha256 = ImageMath.Sha256Hex(image.Rgb);
+            byte[] exportRgb = image.Rgb;
+            if (opt.BoxWatermarks)
+            {
+                string boxInfo;
+                byte[] marked = GenericWatermarkRemover.CreateMarked(image.Rgb, image.Width, image.Height, out boxInfo);
+                if (marked != null)
+                {
+                    exportRgb = marked;
+                    log(boxInfo);
+                }
+                else log("未添加水印红框：" + boxInfo);
+            }
+            result.PixelSha256 = ImageMath.Sha256Hex(exportRgb);
             string png = Path.Combine(dir, baseName + ".png");
             string jpg = Path.Combine(dir, baseName + ".jpg");
             string before = null;
@@ -68,7 +81,7 @@ namespace PixCakeMemExport
                 foreach (string p in targets) if (File.Exists(p)) throw new IOException("文件已存在：" + p);
             }
             log("正在生成无损 PNG ...");
-            using (Bitmap bmp = ImageMath.CreateBitmapFromRgb(image.Rgb, image.Width, image.Height))
+            using (Bitmap bmp = ImageMath.CreateBitmapFromRgb(exportRgb, image.Width, image.Height))
             {
                 try { bmp.SetResolution(300f, 300f); } catch { }
                 bmp.Save(png, ImageFormat.Png);

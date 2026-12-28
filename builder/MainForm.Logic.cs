@@ -637,6 +637,7 @@ namespace PixCakeMemExport
             o.SaveJpeg = false;
             o.SaveBefore = false;
             o.SaveReport = false;
+            o.BoxWatermarks = chkBoxWatermarks.Checked;
             o.ProcessId = connectedPid;
             o.SourceDescription = activeSource;
             return o;

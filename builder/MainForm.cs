@@ -28,6 +28,7 @@ namespace PixCakeMemExport
         private Button btnBrowseOut;
         private Button btnExport;
         private Button btnOpenOut;
+        private CheckBox chkBoxWatermarks;
         private Label lblActive;
 
         private PictureBox picture;
@@ -72,7 +73,7 @@ namespace PixCakeMemExport
             title.ForeColor = Color.White;
             header.Controls.Add(title);
             Label ver = new Label();
-            ver.Text = "v2.13";
+            ver.Text = "v2.14";
             ver.AutoSize = true;
             ver.Location = new Point(1215, 15);
             ver.Anchor = AnchorStyles.Top | AnchorStyles.Right;
@@ -242,6 +243,14 @@ namespace PixCakeMemExport
             btnOpenOut = MakeButton("打开文件夹", 154, 92, 116, 36);
             g4.Controls.Add(btnOpenOut);
             btnOpenOut.Click += delegate { OpenOutputFolder(); };
+            chkBoxWatermarks = new CheckBox();
+            chkBoxWatermarks.Text = "导出图用红框标出水印位置";
+            chkBoxWatermarks.Location = new Point(284, 96);
+            chkBoxWatermarks.Size = new Size(300, 28);
+            chkBoxWatermarks.Checked = true;
+            chkBoxWatermarks.ForeColor = ink;
+            chkBoxWatermarks.BackColor = Color.Transparent;
+            g4.Controls.Add(chkBoxWatermarks);
             lblActive = new Label();
             lblActive.Text = "当前导出源：尚未载入图像";
             lblActive.Location = new Point(12, 134);

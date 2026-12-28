@@ -11,8 +11,8 @@ using System.Windows.Forms;
 [assembly: AssemblyTitle("PixCake 内存图片导出器")]
 [assembly: AssemblyDescription("从 PixCake 进程内存缓存中提取已编辑图片，支持自动识别和手动参数")]
 [assembly: AssemblyProduct("PixCakeMemExport")]
-[assembly: AssemblyVersion("2.13.0.0")]
-[assembly: AssemblyFileVersion("2.13.0.0")]
+[assembly: AssemblyVersion("2.14.0.0")]
+[assembly: AssemblyFileVersion("2.14.0.0")]
 
 namespace PixCakeMemExport
 {
@@ -70,7 +70,8 @@ namespace PixCakeMemExport
                 if (HasArg(args, "--help"))
                 {
                     logLine("PixCakeMemExport.exe 无界面模式（可选）：");
-                    logLine("  --auto --original PATH [--original-threshold N] [--pid N] [--out DIR] [--name PREFIX] [--no-jpg] [--no-before] [--no-report] [--overwrite] [--log FILE]");
+                    logLine("  --auto --original PATH [--original-threshold N] [--pid N] [--out DIR] [--name PREFIX] [--no-jpg] [--no-before] [--no-report] [--no-box-watermarks] [--overwrite] [--log FILE]");
+                    logLine("    --no-box-watermarks  不把水印位置用红框标在导出图上（默认会框，仅 2000×3000 模板）");
                     logLine("    --original PATH  必填：当前图片的原图文件；程序由此推算扫描尺寸，不读取缓存元数据");
                     logLine("    --original-threshold N  匹配阈值百分比，默认 15；匹配误差 < N% 的候选才纳入同源家族");
                     logLine("不带参数启动则打开图形界面。");
@@ -126,6 +127,7 @@ namespace PixCakeMemExport
                         opt.SaveJpeg = !HasArg(args, "--no-jpg");
                         opt.SaveBefore = !HasArg(args, "--no-before") && r.Original != null;
                         opt.SaveReport = !HasArg(args, "--no-report");
+                        opt.BoxWatermarks = !HasArg(args, "--no-box-watermarks");
                         opt.Overwrite = HasArg(args, "--overwrite");
                         opt.ProcessId = pid;
                         opt.SourceDescription = chosen.Role + " @ " + chosen.Rep.AddressHex + "（自动识别）";
@@ -177,6 +179,7 @@ namespace PixCakeMemExport
                         opt.SaveJpeg = !HasArg(args, "--no-jpg");
                         opt.SaveBefore = false;
                         opt.SaveReport = !HasArg(args, "--no-report");
+                        opt.BoxWatermarks = !HasArg(args, "--no-box-watermarks");
                         opt.Overwrite = HasArg(args, "--overwrite");
                         opt.ProcessId = pid;
                         opt.SourceDescription = "手动参数 @ 0x" + addr.ToString("X") + "（" + fmt.Name + "）";
