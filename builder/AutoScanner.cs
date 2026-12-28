@@ -12,6 +12,7 @@ namespace PixCakeMemExport
         public ImageGroup Best;
         public ImageGroup Original;
         public ImageGroup CleanCandidate;
+        public ImageGroup WatermarkReference;
         public DiffInfo BestOriginalDiff;
         public string Summary = "";
         public bool AutoSucceeded;
@@ -600,7 +601,7 @@ namespace PixCakeMemExport
         //   W(x) = 255 - (255-x)*(1-alpha)
         //   E = 255 - (255-C)*(255-A)/(255-D)
         // A = clean original, D = watermarked original, C = watermarked edited preview.
-        private static byte[] RemoveWhiteWatermark(byte[] edited, byte[] cleanOriginal, byte[] watermarkedOriginal)
+        public static byte[] RemoveWhiteWatermark(byte[] edited, byte[] cleanOriginal, byte[] watermarkedOriginal)
         {
             if (edited == null || cleanOriginal == null || watermarkedOriginal == null) return null;
             if (edited.Length != cleanOriginal.Length || edited.Length != watermarkedOriginal.Length) return null;
@@ -650,7 +651,12 @@ namespace PixCakeMemExport
                 if (cleaned == null) continue;
                 DiffInfo before = ImageMath.ComputeDiff(cleanBase.Rep.Rgb, g.Rep.Rgb, width, height);
                 DiffInfo after = ImageMath.ComputeDiff(cleanBase.Rep.Rgb, cleaned, width, height);
-                if (before == null || after == null || !IsFullSparse(before) || after.SumAbs >= before.SumAbs * 0.85) continue;
+                // Accept any full-frame edit (even a large one) when the inverse watermark
+                // transform strictly reduces its distance to the clean original. This removes
+                // the logo even when real local edits cover far more than 5% of the frame.
+                if (before == null || after == null) continue;
+                if (before.FracGt2 < 0.001 || before.CovX < 0.85 || before.CovY < 0.85) continue;
+                if (after.SumAbs >= before.SumAbs) continue;
                 string newHash = ImageMath.Sha256Hex(cleaned);
                 foreach (Candidate c in g.Members) { c.Rgb = cleaned; c.Hash = newHash; c.Dewatermarked = true; }
                 g.Hash = newHash;
@@ -715,6 +721,7 @@ namespace PixCakeMemExport
                 ImageGroup watermarkReference = null;
                 ImageGroup helperBase = null;
                 bool restored = TryRestoreUnwatermarkedGroups(res, originalRef, width, height, out helperBase, out watermarkReference);
+                res.WatermarkReference = watermarkReference;
                 if (helperBase != null) cleanBase = helperBase;
                 ImageGroup chosen = null;
                 foreach (ImageGroup g in res.Groups)
