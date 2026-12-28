@@ -8,8 +8,8 @@ using System.Runtime.InteropServices;
 
 [assembly: System.Reflection.AssemblyTitle("PixCake Preview Watermark Remover")]
 [assembly: System.Reflection.AssemblyDescription("Removes the tiled preview watermark from exported PixCake 10.0.5.x images using the clean and watermarked original references in PixCake memory.")]
-[assembly: System.Reflection.AssemblyVersion("1.0.1.0")]
-[assembly: System.Reflection.AssemblyFileVersion("1.0.1.0")]
+[assembly: System.Reflection.AssemblyVersion("1.0.2.0")]
+[assembly: System.Reflection.AssemblyFileVersion("1.0.2.0")]
 
 namespace PixCakeMemExport
 {

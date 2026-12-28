@@ -1,6 +1,11 @@
 using System;
 using System.Collections.Generic;
+using System.Drawing;
+using System.Drawing.Imaging;
 using System.Globalization;
+using System.IO;
+using System.Runtime.InteropServices;
+using System.Security.Cryptography;
 using System.Text;
 
 namespace PixCakeMemExport
@@ -643,6 +648,11 @@ namespace PixCakeMemExport
                 if (watermarkReference == null || g.OriginalError < watermarkReference.OriginalError) watermarkReference = g;
             }
             if (watermarkReference == null) return false;
+            return ApplyWatermarkRestoration(res, originalRef, width, height, cleanBase, watermarkReference);
+        }
+
+        private static bool ApplyWatermarkRestoration(ScanResult res, OriginalReference originalRef, int width, int height, ImageGroup cleanBase, ImageGroup watermarkReference)
+        {
             bool restored = false;
             foreach (ImageGroup g in res.Groups)
             {
@@ -662,6 +672,79 @@ namespace PixCakeMemExport
                 restored = true;
             }
             return restored;
+        }
+
+        private static string GetWatermarkTemplatePath(OriginalReference originalRef, int width, int height)
+        {
+            try
+            {
+                string hash;
+                using (FileStream fs = File.OpenRead(originalRef.FilePath))
+                using (SHA256 sha = SHA256.Create())
+                    hash = BitConverter.ToString(sha.ComputeHash(fs)).Replace("-", "").ToLowerInvariant();
+                string dir = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "watermark_templates");
+                return Path.Combine(dir, hash + "_" + width.ToString() + "x" + height.ToString() + ".png");
+            }
+            catch { return null; }
+        }
+
+        private static void TrySaveWatermarkReference(ImageGroup reference, OriginalReference originalRef, int width, int height)
+        {
+            try
+            {
+                if (reference == null || reference.Rep == null || reference.Rep.Rgb == null) return;
+                string path = GetWatermarkTemplatePath(originalRef, width, height);
+                if (string.IsNullOrEmpty(path) || File.Exists(path)) return;
+                Directory.CreateDirectory(Path.GetDirectoryName(path));
+                using (Bitmap bmp = ImageMath.CreateBitmapFromRgb(reference.Rep.Rgb, width, height))
+                    bmp.Save(path, ImageFormat.Png);
+            }
+            catch { }
+        }
+
+        private static ImageGroup TryLoadCachedWatermarkReference(OriginalReference originalRef, int width, int height)
+        {
+            try
+            {
+                string path = GetWatermarkTemplatePath(originalRef, width, height);
+                if (string.IsNullOrEmpty(path) || !File.Exists(path)) return null;
+                byte[] rgb;
+                using (Bitmap loaded = new Bitmap(path))
+                {
+                    if (loaded.Width != width || loaded.Height != height) return null;
+                    using (Bitmap bmp = new Bitmap(width, height, PixelFormat.Format24bppRgb))
+                    {
+                        using (Graphics gr = Graphics.FromImage(bmp)) gr.DrawImage(loaded, new Rectangle(0, 0, width, height));
+                        BitmapData bd = bmp.LockBits(new Rectangle(0, 0, width, height), ImageLockMode.ReadOnly, PixelFormat.Format24bppRgb);
+                        try
+                        {
+                            byte[] data = new byte[bd.Stride * height];
+                            Marshal.Copy(bd.Scan0, data, 0, data.Length);
+                            rgb = new byte[checked(width * height * 3)];
+                            for (int y = 0; y < height; y++)
+                            {
+                                int si = y * bd.Stride;
+                                int di = y * width * 3;
+                                for (int x = 0; x < width; x++)
+                                {
+                                    rgb[di + x * 3] = data[si + x * 3 + 2];
+                                    rgb[di + x * 3 + 1] = data[si + x * 3 + 1];
+                                    rgb[di + x * 3 + 2] = data[si + x * 3];
+                                }
+                            }
+                        }
+                        finally { bmp.UnlockBits(bd); }
+                    }
+                }
+                Candidate c = new Candidate();
+                c.Address = 0; c.Width = width; c.Height = height; c.Bpp = 3; c.Stride = width * 3;
+                c.Format = "RGB24"; c.Rgb = rgb; c.Hash = ImageMath.Sha256Hex(rgb);
+                ImageGroup g = new ImageGroup();
+                g.Rep = c; g.Hash = c.Hash; g.Members.Add(c); c.Group = g;
+                g.Role = "水印参照（已保存的本地模板）";
+                return g;
+            }
+            catch { return null; }
         }
 
         // Pearson correlation of a candidate's per-channel difference from the clean
@@ -739,8 +822,25 @@ namespace PixCakeMemExport
                 ImageGroup watermarkReference = null;
                 ImageGroup helperBase = null;
                 bool restored = TryRestoreUnwatermarkedGroups(res, originalRef, width, height, out helperBase, out watermarkReference);
-                res.WatermarkReference = watermarkReference;
                 if (helperBase != null) cleanBase = helperBase;
+                bool usedStoredTemplate = false;
+                if (watermarkReference != null)
+                {
+                    // The app can briefly hold D and later reuse that address for a newer edit.
+                    // Persist the exact A/D pair now so removal still works after D disappears.
+                    TrySaveWatermarkReference(watermarkReference, originalRef, width, height);
+                }
+                else if (cleanBase != null)
+                {
+                    ImageGroup cached = TryLoadCachedWatermarkReference(originalRef, width, height);
+                    if (cached != null)
+                    {
+                        watermarkReference = cached;
+                        usedStoredTemplate = true;
+                        restored = ApplyWatermarkRestoration(res, originalRef, width, height, cleanBase, watermarkReference) || restored;
+                    }
+                }
+                res.WatermarkReference = watermarkReference;
                 ImageGroup chosen = null;
                 foreach (ImageGroup g in res.Groups)
                 {
@@ -805,7 +905,7 @@ namespace PixCakeMemExport
                 if (!hasEdited)
                     res.Summary = "自动识别成功：找到当前图片的完整照片缓存 " + chosen.Rep.AddressHex + "（" + chosen.Rep.DimensionText + "）。";
                 else if (restored)
-                    res.Summary = "自动识别成功：已按改动量选择编辑版本并还原无水印预览 " + chosen.Rep.AddressHex + "（" + chosen.Rep.DimensionText + "）。";
+                    res.Summary = "自动识别成功：已按改动量选择编辑版本并还原无水印预览 " + chosen.Rep.AddressHex + "（" + chosen.Rep.DimensionText + "）" + (usedStoredTemplate ? "（使用已保存的水印参照模板）" : "") + "。";
                 else
                     res.Summary = "自动识别成功（原图确认的编辑版本）：推荐 " + chosen.Rep.AddressHex + "（" + chosen.Rep.DimensionText + "）；候选按原图误差从大到小排列。";
                 return;
