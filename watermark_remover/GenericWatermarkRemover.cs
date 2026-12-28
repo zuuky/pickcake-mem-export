@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Drawing.Imaging;
@@ -64,23 +65,23 @@ namespace PixCakeMemExport
         }
 
 
-        // 39 boxes (x,y,w,h) around all repeated watermark icons of the 2000×3000 layer.
-        // Built from the absolute old A/D difference so weak/oppositely-signed parts count.
-                private const string BoxSpec = "42,0,62,46;660,0,53,26;1232,0,75,46;1863,0,54,27;350,264,74,61;1553,264,75,61;934,287,70,57;49,565,75,62;1255,566,71,61;631,586,73,61;1834,586,74,62;952,866,74,62;330,886,74,62;1533,887,75,61;651,1167,74,62;1854,1167,75,62;42,1187,61,63;1233,1211,42,38;350,1468,74,62;1553,1468,75,61;931,1488,75,62;49,1768,75,63;1253,1768,74,62;630,1789,75,62;1834,1789,74,62;951,2069,75,62;330,2089,74,63;1533,2090,75,61;651,2370,74,62;1854,2370,75,62;42,2390,61,63;1232,2390,75,63;350,2671,74,62;1553,2671,75,62;931,2691,75,62;49,2972,74,28;1252,2972,75,28;647,2992,46,8;1850,2992,46,8";
-
         public static byte[] CreateMarked(byte[] input, int width, int height, out string info)
         {
             info = "";
             if (width != 2000 || height != 3000)
             { info = "红框标记也只支持 2000×3000 预览图。"; return null; }
             if (input == null || input.Length != width * height * 3) { info = "输入像素长度不正确。"; return null; }
+            bool[] mask = BuildMask(width, height);
+            if (mask == null) { info = "内置水印位置模板缺失或读取失败。"; return null; }
+            // Count and box the actual watermark components detected in the mask.
+            // Do not use a fixed number: the same detector works for any mask with a different icon count.
+            List<Rectangle> boxes = FindMaskBoxes(mask, width, height);
+            if (boxes.Count == 0) { info = "当前模板没有检测到水印图标。"; return null; }
             byte[] output = (byte[])input.Clone();
-            int count = 0; int thickness = 4;
-            foreach (string part in BoxSpec.Split(';'))
+            int thickness = 4;
+            foreach (Rectangle box in boxes)
             {
-                string[] a = part.Split(',');
-                if (a.Length != 4) continue;
-                int x = int.Parse(a[0]), y = int.Parse(a[1]), w = int.Parse(a[2]), h = int.Parse(a[3]);
+                int x = box.X, y = box.Y, w = box.Width, h = box.Height;
                 int x0 = Math.Max(0, x - 2), y0 = Math.Max(0, y - 2), x1 = Math.Min(width - 1, x + w + 1), y1 = Math.Min(height - 1, y + h + 1);
                 for (int t = 0; t < thickness; t++)
                 {
@@ -93,10 +94,40 @@ namespace PixCakeMemExport
                         SetRed(output, width, Math.Min(width - 1, x0 + t), yy); SetRed(output, width, Math.Max(0, x1 - t), yy);
                     }
                 }
-                count++;
             }
-            info = "红框标记：共标出 " + count.ToString() + " 处水印图标；没有修改图片其它像素。";
+            info = "红框标记：共标出 " + boxes.Count.ToString() + " 处水印图标；没有修改图片其它像素。";
             return output;
+        }
+
+        private static List<Rectangle> FindMaskBoxes(bool[] mask, int width, int height)
+        {
+            List<Rectangle> boxes = new List<Rectangle>();
+            bool[] seen = new bool[mask.Length];
+            int[] stack = new int[mask.Length];
+            for (int start = 0; start < mask.Length; start++)
+            {
+                if (!mask[start] || seen[start]) continue;
+                int sp = 0; stack[sp++] = start; seen[start] = true;
+                int minX = width, minY = height, maxX = 0, maxY = 0, area = 0;
+                while (sp > 0)
+                {
+                    int p = stack[--sp]; int y = p / width, x = p - y * width; area++;
+                    if (x < minX) minX = x; if (x > maxX) maxX = x; if (y < minY) minY = y; if (y > maxY) maxY = y;
+                    int y0 = Math.Max(0, y - 1), y1 = Math.Min(height - 1, y + 1);
+                    int x0 = Math.Max(0, x - 1), x1 = Math.Min(width - 1, x + 1);
+                    for (int yy = y0; yy <= y1; yy++)
+                    {
+                        int row = yy * width;
+                        for (int xx = x0; xx <= x1; xx++)
+                        {
+                            int q = row + xx;
+                            if (mask[q] && !seen[q]) { seen[q] = true; stack[sp++] = q; }
+                        }
+                    }
+                }
+                if (area >= 200) boxes.Add(new Rectangle(minX, minY, maxX - minX + 1, maxY - minY + 1));
+            }
+            return boxes;
         }
 
         private static void SetRed(byte[] data, int width, int x, int y)
