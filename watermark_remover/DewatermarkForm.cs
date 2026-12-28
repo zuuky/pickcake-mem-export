@@ -12,6 +12,8 @@ namespace PixCakeMemExport
     {
         private TextBox txtInput, txtOriginal, txtOutput, txtThreshold, txtLog;
         private Button btnPickInput, btnPickOriginal, btnPickOutput, btnRun, btnCancel, btnOpenOut;
+        private CheckBox chkMarkOnly;
+        private bool lastMarkOnly;
         private Label lblStatus, lblProgress;
         private ProgressBar progress;
         private volatile bool busy;
@@ -69,7 +71,7 @@ namespace PixCakeMemExport
             title.Font = new Font("Microsoft YaHei UI", 15F, FontStyle.Bold, GraphicsUnit.Point);
             title.ForeColor = Color.White; header.Controls.Add(title);
             Label ver = new Label();
-            ver.Text = "v1.2"; ver.AutoSize = true; ver.Location = new Point(1035, 16);
+            ver.Text = "v1.2.1"; ver.AutoSize = true; ver.Location = new Point(1035, 16);
             ver.Font = new Font("Segoe UI", 10F, FontStyle.Bold, GraphicsUnit.Point); ver.ForeColor = Color.FromArgb(142, 174, 214);
             header.Controls.Add(ver);
             Label sub = new Label();
@@ -100,7 +102,8 @@ namespace PixCakeMemExport
             Controls.Add(MakeLabel("匹配阈值(%)", 18, 266, 95, 22));
             txtThreshold = new TextBox(); txtThreshold.Location = new Point(116, 264); txtThreshold.Size = new Size(60, 28); txtThreshold.Text = "15";
             Controls.Add(txtThreshold);
-            Controls.Add(MakeLabel("默认 15；原图误差超过此值不会被当作同一照片。可在 0.1～100 之间调整。", 190, 266, 870, 22));
+            Controls.Add(MakeLabel("默认 15；原图误差超过此值不会被当作同一照片。可在 0.1～100 之间调整。", 190, 266, 620, 22));
+            chkMarkOnly = new CheckBox(); chkMarkOnly.Text = "只标记水印位置（红框）"; chkMarkOnly.Location = new Point(815, 263); chkMarkOnly.Size = new Size(250, 26); chkMarkOnly.Checked = false; chkMarkOnly.BackColor = Color.Transparent; Controls.Add(chkMarkOnly);
 
             btnRun = MakeButton("开始去除水印", 18, 302, 170, 40);
             btnRun.BackColor = Color.FromArgb(18, 134, 91); btnRun.ForeColor = Color.White; btnRun.Font = new Font("Microsoft YaHei UI", 10F, FontStyle.Bold, GraphicsUnit.Point);
@@ -203,7 +206,7 @@ namespace PixCakeMemExport
         private void SetBusy(bool value)
         {
             btnRun.Enabled = !value; btnPickInput.Enabled = !value; btnPickOriginal.Enabled = !value; btnPickOutput.Enabled = !value;
-            txtInput.Enabled = !value; txtOriginal.Enabled = !value; txtOutput.Enabled = !value; txtThreshold.Enabled = !value;
+            txtInput.Enabled = !value; txtOriginal.Enabled = !value; txtOutput.Enabled = !value; txtThreshold.Enabled = !value; chkMarkOnly.Enabled = !value;
             btnCancel.Enabled = value;
         }
 
@@ -223,11 +226,11 @@ namespace PixCakeMemExport
             double threshold;
             if (!double.TryParse(txtThreshold.Text.Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out threshold) || threshold < 0.1 || threshold > 100.0)
             { MessageBox.Show(this, "匹配阈值请输入 0.1 到 100 之间的数字（默认 15）。", "阈值无效", MessageBoxButtons.OK, MessageBoxIcon.Warning); return; }
-            busy = true; cancelRequested = false; SetBusy(true); txtLog.Clear(); progress.Value = 0; lblProgress.Text = "准备扫描 PixCake 内存..."; lblStatus.Text = "正在处理，请稍候..."; lblStatus.ForeColor = Color.FromArgb(43, 104, 230);
+            busy = true; cancelRequested = false; lastMarkOnly = chkMarkOnly.Checked; SetBusy(true); txtLog.Clear(); progress.Value = 0; lblProgress.Text = lastMarkOnly ? "准备标记水印位置（红框）..." : "准备处理图片..."; lblStatus.Text = "正在处理，请稍候..."; lblStatus.ForeColor = Color.FromArgb(43, 104, 230);
             Thread worker = new Thread(delegate()
             {
                 bool ok = false; string logPath = null;
-                try { ok = DewatermarkEngine.Run(input, original, output, threshold, 0, delegate(string s) { AppendLog(s); }, delegate(int pct, string msg) { SetProgress(pct, msg); }, delegate { return cancelRequested; }, out logPath); }
+                try { ok = DewatermarkEngine.Run(input, original, output, threshold, 0, delegate(string s) { AppendLog(s); }, delegate(int pct, string msg) { SetProgress(pct, msg); }, delegate { return cancelRequested; }, lastMarkOnly, out logPath); }
                 catch (Exception ex) { AppendLog("未处理异常：" + ex.ToString()); }
                 try { if (!IsDisposed) BeginInvoke(new Action(delegate { FinishRun(ok, logPath); })); } catch { }
             });
@@ -237,8 +240,8 @@ namespace PixCakeMemExport
         private void FinishRun(bool ok, string logPath)
         {
             busy = false; SetBusy(false); btnCancel.Enabled = false;
-            if (ok) { lblStatus.Text = "完成：已生成无水印 PNG"; lblStatus.ForeColor = Color.FromArgb(18, 134, 91); progress.Value = 100; lblProgress.Text = "去水印完成"; }
-            else { lblStatus.Text = "失败：请查看下面的运行日志"; lblStatus.ForeColor = Color.FromArgb(182, 46, 46); lblProgress.Text = "去水印失败，原因已写入日志"; }
+            if (ok) { lblStatus.Text = lastMarkOnly ? "完成：已生成红框标记图" : "完成：已生成无水印 PNG"; lblStatus.ForeColor = Color.FromArgb(18, 134, 91); progress.Value = 100; lblProgress.Text = lastMarkOnly ? "水印位置标记完成" : "去水印完成"; }
+            else { lblStatus.Text = "失败：请查看下面的运行日志"; lblStatus.ForeColor = Color.FromArgb(182, 46, 46); lblProgress.Text = lastMarkOnly ? "标记失败，原因已写入日志" : "去水印失败，原因已写入日志"; }
             if (!string.IsNullOrEmpty(logPath)) AppendLog("完整日志文件：" + logPath);
         }
     }

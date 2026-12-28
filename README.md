@@ -62,8 +62,9 @@ PixCakeDewatermark.exe --input "带水印导出.png" --out "无水印.png"
 ## 文件与校验
 
 - `PixCakeMemExport.exe` — v2.13.0.0（124,416 字节），SHA-256 `B5B2442BA29C9EE5E0B074B1AE263DEF35152A6C66B2E3BAD4108515F53CFDAB`
-- `PixCakeDewatermark.exe` — 独立去水印 v1.2.0.0（84,480 字节），SHA-256 `9C088A103D46FF33E4FF4C511B9C8B0D46E6A9D7B5D323741DF568E47ECF076D`
+- `PixCakeDewatermark.exe` — 独立去水印 v1.2.1.0（89,088 字节），SHA-256 `9468F16FC7B5026DE177B7FB13345B39EFE52CD7A764D610670AF9B5A5D174F3`
 - **v1.2 不依赖 D**：2000×3000 图片只需上传带水印图。程序内置水印位置模板，从上传图片自身的局部对比度估计水印透明度并反向淡化；不需要原图、PixCake 内存、A/D 或网络。界面/日志会说明所用方式，日志仍可自动回退到可写目录。
+- **v1.2.1 红框标注**：图形界面新增“只标记水印位置（红框）”复选框（命令行 `--mark-only`）。只在每处水印图标外画红框，不改其它像素；2000×3000 模板共标出 38 处。
 - **v1.1–v1.1.1（仍保留）**：图形界面、按原图推算预览尺寸、日志写入权限失败自动回退。
 - `builder/` — 主程序 C# 源码、图标、manifest、build.ps1
 - `watermark_remover/` — 独立去水印源码和 build.ps1

@@ -63,6 +63,47 @@ namespace PixCakeMemExport
             return output;
         }
 
+
+        // 38 boxes (x,y,w,h) around the repeated watermark icons of the 2000×3000 layer.
+        private const string BoxSpec = "42,0,62,46;660,0,53,26;1232,0,75,46;1863,0,54,26;350,264,74,63;1553,264,75,63;49,565,75,62;1278,565,49,63;631,585,74,62;1833,585,76,63;952,866,74,62;1533,886,75,62;330,887,74,61;651,1167,75,62;1854,1167,75,62;42,1187,62,62;1232,1210,44,39;350,1468,75,62;1553,1468,75,61;931,1488,75,62;49,1768,75,63;1253,1768,74,63;630,1788,75,63;1834,1788,75,63;951,2069,75,62;329,2090,75,61;1533,2090,75,62;651,2370,74,62;1854,2370,75,62;42,2390,62,63;1232,2391,75,62;350,2671,74,62;1553,2671,75,62;931,2691,75,63;49,2972,75,28;1252,2972,75,28;646,2992,47,8;1850,2992,46,8";
+
+        public static byte[] CreateMarked(byte[] input, int width, int height, out string info)
+        {
+            info = "";
+            if (width != 2000 || height != 3000)
+            { info = "红框标记也只支持 2000×3000 预览图。"; return null; }
+            if (input == null || input.Length != width * height * 3) { info = "输入像素长度不正确。"; return null; }
+            byte[] output = (byte[])input.Clone();
+            int count = 0; int thickness = 4;
+            foreach (string part in BoxSpec.Split(';'))
+            {
+                string[] a = part.Split(',');
+                if (a.Length != 4) continue;
+                int x = int.Parse(a[0]), y = int.Parse(a[1]), w = int.Parse(a[2]), h = int.Parse(a[3]);
+                int x0 = Math.Max(0, x - 2), y0 = Math.Max(0, y - 2), x1 = Math.Min(width - 1, x + w + 1), y1 = Math.Min(height - 1, y + h + 1);
+                for (int t = 0; t < thickness; t++)
+                {
+                    for (int xx = x0; xx <= x1; xx++)
+                    {
+                        SetRed(output, width, xx, Math.Min(height - 1, y0 + t)); SetRed(output, width, xx, Math.Max(0, y1 - t));
+                    }
+                    for (int yy = y0; yy <= y1; yy++)
+                    {
+                        SetRed(output, width, Math.Min(width - 1, x0 + t), yy); SetRed(output, width, Math.Max(0, x1 - t), yy);
+                    }
+                }
+                count++;
+            }
+            info = "红框标记：共标出 " + count.ToString() + " 处水印图标；没有修改图片其它像素。";
+            return output;
+        }
+
+        private static void SetRed(byte[] data, int width, int x, int y)
+        {
+            int i = (y * width + x) * 3;
+            data[i] = 255; data[i + 1] = 0; data[i + 2] = 0;
+        }
+
         private static bool[] BuildMask(int width, int height)
         {
             try
