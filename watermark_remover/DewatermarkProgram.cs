@@ -5,8 +5,8 @@ using System.Windows.Forms;
 
 [assembly: System.Reflection.AssemblyTitle("PixCake Preview Watermark Remover")]
 [assembly: System.Reflection.AssemblyDescription("GUI and CLI remove the tiled preview watermark from PixCake 10.0.5.x exports using clean and watermarked original references.")]
-[assembly: System.Reflection.AssemblyVersion("1.1.0.0")]
-[assembly: System.Reflection.AssemblyFileVersion("1.1.0.0")]
+[assembly: System.Reflection.AssemblyVersion("1.1.1.0")]
+[assembly: System.Reflection.AssemblyFileVersion("1.1.1.0")]
 
 namespace PixCakeMemExport
 {
@@ -28,7 +28,7 @@ namespace PixCakeMemExport
 
         private static string Usage()
         {
-            return "PixCakeDewatermark.exe 1.1 - 去除当前 PixCake 10.0.5.x 的预览水印\n\n" +
+            return "PixCakeDewatermark.exe 1.1.1 - 去除当前 PixCake 10.0.5.x 的预览水印\n\n" +
                 "不带任何参数启动图形界面：选择带水印的导出图、原图、输出位置，点击“开始去除水印”。\n\n" +
                 "命令行用法：\n" +
                 "  PixCakeDewatermark.exe --input \"带水印的导出图.png\" --original \"原图.jpg\" --out \"无水印.png\"\n\n" +

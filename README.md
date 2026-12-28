@@ -60,8 +60,9 @@ PixCakeDewatermark.exe --input "带水印导出.png" --original "原图.jpg" --o
 ## 文件与校验
 
 - `PixCakeMemExport.exe` — v2.13.0.0（124,416 字节），SHA-256 `B5B2442BA29C9EE5E0B074B1AE263DEF35152A6C66B2E3BAD4108515F53CFDAB`
-- `PixCakeDewatermark.exe` — 独立去水印 v1.1.0.0（62,464 字节），SHA-256 `0A656E605280AAD58A7D30958EAAA127C8C87F7AF14404C0C77517BABD1D59B1`
-- **v1.1 独立去水印**：不带参数双击打开图形界面，可上传带水印图片和原图；按原图自动推算预览尺寸（例如 4000×6000 → 2000×3000），不再把原图尺寸当成输入尺寸；完整日志显示并写入输出目录 `pixcake_dewatermark.log`。
+- `PixCakeDewatermark.exe` — 独立去水印 v1.1.1.0（64,512 字节），SHA-256 `EE6D9BDCEB8D3EDBA6017CADDF217AA4B54E53F84CC4DE4D29D332259CC30BCB`
+- **v1.1 独立去水印**：不带参数双击打开图形界面，可上传带水印图片和原图；按原图自动推算预览尺寸（例如 4000×6000 → 2000×3000），不再把原图尺寸当成输入尺寸；完整日志显示并写入 `pixcake_dewatermark.log`。
+- **v1.1.1 日志权限修复**：输出目录（如 Downloads）拒绝写日志时，不再抛异常中止；自动尝试带时间戳的日志名、`%LOCALAPPDATA%\PixCakeMemExport\pixcake_dewatermark.log`、临时目录和程序目录，并在界面明确提示改用后的日志路径。即使所有日志位置都不可写，去水印流程仍会继续，界面日志照常显示。输出 PNG 被权限拒绝时也会给出明确提示（请换到可写目录）。
 - `builder/` — 主程序 C# 源码、图标、manifest、build.ps1
 - `watermark_remover/` — 独立去水印源码和 build.ps1
 - `watermark_templates/` — 当前照片的已保存带水印原图参照（按原图哈希+尺寸自动匹配；丢失内存 D 时使用）

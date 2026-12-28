@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Drawing;
 using System.Drawing.Imaging;
 using System.Globalization;
@@ -68,21 +69,74 @@ namespace PixCakeMemExport
             try
             {
                 if (string.IsNullOrEmpty(output)) { safeLog("输出路径为空。"); return false; }
-                string outFull = Path.GetFullPath(output);
-                string outDir = Path.GetDirectoryName(outFull);
-                if (string.IsNullOrEmpty(outDir)) outDir = Directory.GetCurrentDirectory();
-                Directory.CreateDirectory(outDir);
-                logPath = Path.Combine(outDir, "pixcake_dewatermark.log");
-                using (StreamWriter writer = new StreamWriter(logPath, false, new UTF8Encoding(false)))
+                string outFull;
+                string outDir = null;
+                List<string> openFailures = new List<string>();
+                try
+                {
+                    outFull = Path.GetFullPath(output);
+                    outDir = Path.GetDirectoryName(outFull);
+                    if (string.IsNullOrEmpty(outDir)) outDir = Directory.GetCurrentDirectory();
+                    Directory.CreateDirectory(outDir);
+                }
+                catch (Exception ex)
+                {
+                    safeLog("无法准备输出目录：" + ex.Message);
+                    return false;
+                }
+
+                // The selected output directory (Downloads/Desktop etc.) may be protected by
+                // Windows Controlled Folder Access or contain a read-only/locked old log.
+                // Logging must never block watermark removal. Try several safe locations.
+                List<string> candidates = new List<string>();
+                candidates.Add(Path.Combine(outDir, "pixcake_dewatermark.log"));
+                candidates.Add(Path.Combine(outDir, "pixcake_dewatermark_" + DateTime.Now.ToString("yyyyMMdd_HHmmss") + ".log"));
+                string local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+                if (!string.IsNullOrEmpty(local)) candidates.Add(Path.Combine(Path.Combine(local, "PixCakeMemExport"), "pixcake_dewatermark.log"));
+                candidates.Add(Path.Combine(Path.Combine(Path.GetTempPath(), "PixCakeMemExport"), "pixcake_dewatermark.log"));
+                candidates.Add(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "pixcake_dewatermark.log"));
+
+                StreamWriter writer = null;
+                foreach (string candidate in candidates)
+                {
+                    try
+                    {
+                        string d = Path.GetDirectoryName(candidate);
+                        if (!string.IsNullOrEmpty(d)) Directory.CreateDirectory(d);
+                        FileStream fs = new FileStream(candidate, FileMode.Create, FileAccess.Write, FileShare.ReadWrite);
+                        writer = new StreamWriter(fs, new UTF8Encoding(false));
+                        logPath = candidate;
+                        break;
+                    }
+                    catch (Exception ex) { openFailures.Add(candidate + " -> " + ex.GetType().Name + ": " + ex.Message); }
+                }
+                try
                 {
                     Action<string> L = delegate(string s)
                     {
-                        try { writer.WriteLine(s); writer.Flush(); } catch { }
+                        if (writer != null)
+                        {
+                            try { writer.WriteLine(s); writer.Flush(); } catch { }
+                        }
                         safeLog(s);
                     };
+                    if (writer == null)
+                    {
+                        L("警告：日志文件无法写入，运行日志仍显示在界面/控制台。已尝试以下位置：");
+                        foreach (string f in openFailures) L("  " + f);
+                    }
+                    else if (openFailures.Count > 0)
+                    {
+                        L("提示：首选日志位置不可写，已改用：" + logPath);
+                        foreach (string f in openFailures) L("  不可写: " + f);
+                    }
                     return RunCore(input, original, outFull, threshold, pid, L,
                         progress != null ? progress : delegate(int p, string m) { },
                         cancelled != null ? cancelled : delegate { return false; });
+                }
+                finally
+                {
+                    if (writer != null) { try { writer.Flush(); writer.Dispose(); } catch { } }
                 }
             }
             catch (Exception ex)
@@ -95,7 +149,7 @@ namespace PixCakeMemExport
         private static bool RunCore(string input, string original, string output, double threshold, int pid,
             Action<string> L, Action<int, string> progress, Func<bool> cancelled)
         {
-            L("===== PixCake 预览水印去除 v1.1.0 =====");
+            L("===== PixCake 预览水印去除 v1.1.1 =====");
             L("时间: " + DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss"));
             L("输入带水印图片: " + (string.IsNullOrEmpty(input) ? "(空)" : Path.GetFullPath(input)));
             if (string.IsNullOrEmpty(input) || !File.Exists(input)) { L("失败：输入图片不存在。"); return false; }
@@ -155,9 +209,24 @@ namespace PixCakeMemExport
                 L("正在按 A/D 参照反算预览水印...");
                 byte[] cleanRgb = AutoScanner.RemoveWhiteWatermark(inputRgb, clean.Rep.Rgb, r.WatermarkReference.Rep.Rgb);
                 if (cleanRgb == null) { L("失败：去水印计算返回空（参照尺寸或像素长度不一致）。"); return false; }
-                string outDir = Path.GetDirectoryName(output);
-                if (!string.IsNullOrEmpty(outDir)) Directory.CreateDirectory(outDir);
-                using (Bitmap bmp = ImageMath.CreateBitmapFromRgb(cleanRgb, iw, ih)) bmp.Save(output, ImageFormat.Png);
+                try
+                {
+                    string outDir = Path.GetDirectoryName(output);
+                    if (!string.IsNullOrEmpty(outDir)) Directory.CreateDirectory(outDir);
+                    using (Bitmap bmp = ImageMath.CreateBitmapFromRgb(cleanRgb, iw, ih)) bmp.Save(output, ImageFormat.Png);
+                }
+                catch (UnauthorizedAccessException ex)
+                {
+                    L("失败：输出文件写入被拒绝：" + Path.GetFullPath(output));
+                    L("原因：" + ex.Message);
+                    L("请点击“选择输出位置”改到可写目录（例如 D:\\安装包\\导出结果），不要输出到被 Windows 保护的 Downloads 等目录；或用记事本另存日志。");
+                    return false;
+                }
+                catch (Exception ex)
+                {
+                    L("失败：输出 PNG 写入失败：" + ex.Message);
+                    return false;
+                }
                 L("成功：已写入无水印 PNG：" + Path.GetFullPath(output));
                 L("像素 SHA-256：" + ImageMath.Sha256Hex(cleanRgb));
                 return true;

@@ -1,4 +1,4 @@
-# PixCakeDewatermark.exe 使用说明（v1.1）
+# PixCakeDewatermark.exe 使用说明（v1.1.1）
 
 专门去除 PixCake 10.0.5.x 预览水印的独立程序（图形界面 + 命令行）。它处理已经导出的带水印图片（例如主程序在旧版本/导错候选时留下的水印图）。
 
@@ -48,9 +48,10 @@ PixCakeDewatermark.exe --input "带水印的导出图.png" --original "原图.jp
 
 ## 文件与构建
 
-- 版本：v1.1.0.0
-- 文件：`PixCakeDewatermark.exe`（62,464 字节）
-- SHA-256：`0A656E605280AAD58A7D30958EAAA127C8C87F7AF14404C0C77517BABD1D59B1`
+- 版本：v1.1.1.0
+- 文件：`PixCakeDewatermark.exe`（64,512 字节）
+- SHA-256：`EE6D9BDCEB8D3EDBA6017CADDF217AA4B54E53F84CC4DE4D29D332259CC30BCB`
 - 源码：`watermark_remover\DewatermarkProgram.cs`、`DewatermarkEngine.cs`、`DewatermarkForm.cs`，复用 `builder` 中只读扫描与还原核心。
 - v1.1 修复：支持拖放/上传文件图形界面；按原图推算 2000×3000 扫描层级（不再误拿 4000×6000 原图尺寸去匹配）；输入尺寸不匹配/缺少 A/D 时打印明确原因并保存日志。
+- v1.1.1 修复：输出目录拒绝写日志（例如被 Windows 保护的 Downloads）时不再抛 `UnauthorizedAccessException` 中止；自动改用时间戳日志名，依次回退到 `%LOCALAPPDATA%\PixCakeMemExport\pixcake_dewatermark.log`、临时目录、程序目录；界面和实际日志文件会显示最终写到哪里。输出 PNG 被拒绝时也会提示改选可写输出目录。
 - 构建：`powershell -ExecutionPolicy Bypass -File .\watermark_remover\build.ps1`

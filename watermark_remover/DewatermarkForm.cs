@@ -69,7 +69,7 @@ namespace PixCakeMemExport
             title.Font = new Font("Microsoft YaHei UI", 15F, FontStyle.Bold, GraphicsUnit.Point);
             title.ForeColor = Color.White; header.Controls.Add(title);
             Label ver = new Label();
-            ver.Text = "v1.1"; ver.AutoSize = true; ver.Location = new Point(1035, 16);
+            ver.Text = "v1.1.1"; ver.AutoSize = true; ver.Location = new Point(1035, 16);
             ver.Font = new Font("Segoe UI", 10F, FontStyle.Bold, GraphicsUnit.Point); ver.ForeColor = Color.FromArgb(142, 174, 214);
             header.Controls.Add(ver);
             Label sub = new Label();
@@ -115,7 +115,7 @@ namespace PixCakeMemExport
             Controls.Add(progress);
             lblProgress = MakeLabel("", 18, 370, 1080, 20); lblProgress.ForeColor = Color.FromArgb(92, 108, 126); Controls.Add(lblProgress);
 
-            Controls.Add(MakeLabel("运行日志（失败时包含扫描摘要、原图/水印参照 D 是否存在、各布局原始候选和误差原因；完整日志也会保存到输出目录）", 18, 393, 1084, 22));
+            Controls.Add(MakeLabel("运行日志（失败时包含扫描摘要、原图/水印参照 D 是否存在、各布局原始候选和误差原因；文件优先写输出目录，权限不足会自动写到用户本地日志目录）", 18, 393, 1084, 22));
             txtLog = new TextBox();
             txtLog.Location = new Point(18, 417); txtLog.Size = new Size(1084, 390); txtLog.Multiline = true; txtLog.ReadOnly = true; txtLog.WordWrap = false;
             txtLog.ScrollBars = ScrollBars.Both; txtLog.BackColor = Color.White; txtLog.Font = new Font("Consolas", 9F, FontStyle.Regular, GraphicsUnit.Point);
