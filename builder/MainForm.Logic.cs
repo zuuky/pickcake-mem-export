@@ -122,7 +122,7 @@ namespace PixCakeMemExport
                 connectedPid = 0;
                 lblProcessStatus.Text = "未找到 pixcake.exe 进程";
                 lblProcessStatus.ForeColor = Color.Firebrick;
-                Log("未找到 pixcake.exe。请先启动 PixCake 并打开需要导出的图片，然后点击“刷新进程”。");
+                Log("未找到 pixcake.exe。请先启动 PixCake 并打开需要导出的图片，然后点击“刷新进程”。如果 PixCake 已在运行仍找不到，请关闭本程序并右键“以管理员身份运行”（读取另一进程的内存需要管理员权限）。");
                 if (autoConnect) MessageBox.Show(this, "未找到 pixcake.exe 进程。请先启动 PixCake 软件并打开图片，然后刷新进程。", "未找到进程", MessageBoxButtons.OK, MessageBoxIcon.Information);
             }
         }
