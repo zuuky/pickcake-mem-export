@@ -81,13 +81,20 @@ namespace PixCakeMemExport
                     {
                         List<KeyValuePair<double, Candidate>> rawScores = new List<KeyValuePair<double, Candidate>>();
                         foreach (Candidate rc in cands)
-                            rawScores.Add(new KeyValuePair<double, Candidate>(originalRef.MatchScore(SamplePhotoSignature(rc.Rgb, width, height)), rc));
+                        {
+                            float[] rsig = SamplePhotoSignature(rc.Rgb, width, height);
+                            rawScores.Add(new KeyValuePair<double, Candidate>(originalRef.MatchScore(rsig), rc));
+                            double rmean, rstd;
+                            SignatureMeanStd(rsig, out rmean, out rstd);
+                            rc.MeanValue = rmean;
+                            rc.StdValue = rstd;
+                        }
                         rawScores.Sort(delegate(KeyValuePair<double, Candidate> a, KeyValuePair<double, Candidate> b) { return a.Key.CompareTo(b.Key); });
                         diag.AppendLine("  快速命中候选中原图误差最小的前 " + Math.Min(15, rawScores.Count).ToString() + "/" + rawScores.Count.ToString() + " 个（含最终未入组）:");
                         for (int ri = 0; ri < rawScores.Count && ri < 15; ri++)
                         {
                             Candidate rc = rawScores[ri].Value;
-                            diag.AppendLine("    " + rc.AddressHex + " | 原图误差 " + (rawScores[ri].Key * 100.0 / 255.0).ToString("F2", CultureInfo.InvariantCulture) + "% | SeamMax=" + rc.SeamMaxColumn.ToString("F1", CultureInfo.InvariantCulture) + " Prom=" + rc.SeamProminence.ToString("F1", CultureInfo.InvariantCulture) + " Grad=" + rc.SeamAvgGradient.ToString("F2", CultureInfo.InvariantCulture));
+                            diag.AppendLine("    " + rc.AddressHex + " | 原图误差 " + (rawScores[ri].Key * 100.0 / 255.0).ToString("F2", CultureInfo.InvariantCulture) + "% | mean=" + rc.MeanValue.ToString("F1", CultureInfo.InvariantCulture) + " std=" + rc.StdValue.ToString("F1", CultureInfo.InvariantCulture) + " | SeamMax=" + rc.SeamMaxColumn.ToString("F1", CultureInfo.InvariantCulture) + " Prom=" + rc.SeamProminence.ToString("F1", CultureInfo.InvariantCulture) + " Grad=" + rc.SeamAvgGradient.ToString("F2", CultureInfo.InvariantCulture));
                         }
                     }
                     progress("正在分析 " + fmt.Name + " 候选...", 94, 100);
@@ -487,6 +494,14 @@ namespace PixCakeMemExport
         private const int SigW = 48;
         private const int SigH = 36;
 
+        private static void SignatureMeanStd(float[] s, out double mean, out double std)
+        {
+            double sum = 0, sumSq = 0;
+            for (int i = 0; i < s.Length; i++) { double v = s[i]; sum += v; sumSq += v * v; }
+            mean = sum / s.Length;
+            std = Math.Sqrt(Math.Max(0, sumSq / s.Length - mean * mean));
+        }
+
         private static float[] SamplePhotoSignature(byte[] rgb, int width, int height)
         {
             float[] s = new float[SigW * SigH * 3];
@@ -572,8 +587,11 @@ namespace PixCakeMemExport
                 for (int i = 0; i < n; i++)
                 {
                     if (count[i] == 0) continue;
-                    double avgMean = meanSum[i] / count[i], avgStd = stdSum[i] / count[i];
-                    if (avgMean < 50 || avgMean > 210 || avgStd < 45) continue;
+                    // Do not apply the historical brightness/contrast gate here.
+                    // On the second computer the genuine edited copies (original error
+                    // 10.34%–10.37%, normal seam metrics) were dropped by that gate,
+                    // leaving only the unedited original. A strict-seam, low-error match
+                    // to the uploaded original is stronger evidence than avgMean/avgStd.
                     double score = originalRef.MatchScore(sigs[i]);
                     if (score < bestOriginal) { bestOriginal = score; bestRoot = i; }
                     if (score < originalThreshold) confirmed.Add(i);
