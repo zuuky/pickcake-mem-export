@@ -829,15 +829,31 @@ namespace PixCakeMemExport
             catch { }
         }
 
+        private static Bitmap LoadCachedWatermarkBitmap(string path)
+        {
+            try
+            {
+                if (File.Exists(path)) return new Bitmap(path);
+                // The exe embeds D templates we have already learned. This keeps the
+                // no-live-D fallback working on another PC without copying the folder.
+                string name = Path.GetFileName(path);
+                Stream s = typeof(AutoScanner).Assembly.GetManifestResourceStream("PixCakeMemExport.cached_" + name);
+                if (s == null) return null;
+                using (s) return new Bitmap(s);
+            }
+            catch { return null; }
+        }
+
         private static ImageGroup TryLoadCachedWatermarkReference(OriginalReference originalRef, int width, int height)
         {
             try
             {
                 string path = GetWatermarkTemplatePath(originalRef, width, height);
-                if (string.IsNullOrEmpty(path) || !File.Exists(path)) return null;
+                if (string.IsNullOrEmpty(path)) return null;
                 byte[] rgb;
-                using (Bitmap loaded = new Bitmap(path))
+                using (Bitmap loaded = LoadCachedWatermarkBitmap(path))
                 {
+                    if (loaded == null) return null;
                     if (loaded.Width != width || loaded.Height != height) return null;
                     using (Bitmap bmp = new Bitmap(width, height, PixelFormat.Format24bppRgb))
                     {
@@ -976,6 +992,23 @@ namespace PixCakeMemExport
                 }
                 if (chosen == null) chosen = cleanBase;
                 bool hasEdited = chosen != null && cleanBase != null && chosen != cleanBase;
+                bool genericFallback = false;
+                if (hasEdited && chosen != null && !chosen.Rep.Dewatermarked)
+                {
+                    // No live D and no cached/embedded watermark reference: remove the
+                    // built-in generic watermark style directly from the chosen image.
+                    string genericInfo;
+                    byte[] generic = GenericWatermarkRemover.TryRemove(chosen.Rep.Rgb, width, height, out genericInfo);
+                    if (generic != null)
+                    {
+                        string genericHash = ImageMath.Sha256Hex(generic);
+                        foreach (Candidate c in chosen.Members) { c.Rgb = generic; c.Hash = genericHash; c.Dewatermarked = true; }
+                        chosen.Hash = genericHash;
+                        chosen.OriginalError = originalRef.MatchScore(SamplePhotoSignature(generic, width, height));
+                        restored = true;
+                        genericFallback = true;
+                    }
+                }
                 res.Best = chosen;
                 if (chosen != null) chosen.IsBest = true;
                 res.Original = hasEdited ? cleanBase : null;
@@ -994,7 +1027,9 @@ namespace PixCakeMemExport
                         else if (g.Rep.Dewatermarked)
                         {
                             g.Role = "已编辑（已去水印，推荐）";
-                            g.Note = "改动最大的编辑版本；已用无水印原图与带水印原图自动还原并去除预览水印；原图误差 " + pct + "，逐字节一致副本 " + g.Members.Count.ToString() + " 个";
+                            g.Note = genericFallback
+                                ? "改动最大的编辑版本；未检测到 A/D 水印参照，已用主程序内置通用水印模板去除预览水印；原图误差 " + pct + "，逐字节一致副本 " + g.Members.Count.ToString() + " 个"
+                                : "改动最大的编辑版本；已用无水印原图与带水印原图自动还原并去除预览水印；原图误差 " + pct + "，逐字节一致副本 " + g.Members.Count.ToString() + " 个";
                         }
                         else
                         {
@@ -1032,7 +1067,7 @@ namespace PixCakeMemExport
                 if (!hasEdited)
                     res.Summary = "自动识别成功：找到当前图片的完整照片缓存 " + chosen.Rep.AddressHex + "（" + chosen.Rep.DimensionText + "）。";
                 else if (restored)
-                    res.Summary = "自动识别成功：已按改动量选择编辑版本并还原无水印预览 " + chosen.Rep.AddressHex + "（" + chosen.Rep.DimensionText + "）" + (usedStoredTemplate ? "（使用已保存的水印参照模板）" : "") + "。";
+                    res.Summary = "自动识别成功：已按改动量选择编辑版本并还原无水印预览 " + chosen.Rep.AddressHex + "（" + chosen.Rep.DimensionText + "）" + (genericFallback ? "（未找到D，使用内置通用水印模板）" : (usedStoredTemplate ? "（使用已保存或内置的水印参照模板）" : "")) + "。" ;
                 else
                     res.Summary = "自动识别成功（原图确认的编辑版本）：推荐 " + chosen.Rep.AddressHex + "（" + chosen.Rep.DimensionText + "）；候选按原图误差从大到小排列。";
                 return;

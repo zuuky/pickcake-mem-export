@@ -1,4 +1,4 @@
-# PixCakeDewatermark.exe 使用说明（v1.2.6）
+# PixCakeDewatermark.exe 使用说明（v1.2.7）
 
 专门去除 PixCake 10.0.5.x 预览水印的独立程序（图形界面 + 命令行）。**v1.2 起 2000×3000 的导出图不再需要原图、不再需要 PixCake 运行、也不再依赖带水印原图 D。**
 
@@ -53,9 +53,9 @@ PixCakeDewatermark.exe --input "带水印图.png" --original "原图.jpg" --out 
 
 ## 文件与构建
 
-- 版本：v1.2.6.0
-- 文件：`PixCakeDewatermark.exe`（732,672 字节）
-- SHA-256：`B2A246E2E07F095C549186733B08E562ECDB58523B2D2BC232DD455F9A4D5E4D`
+- 版本：v1.2.7.0
+- 文件：`PixCakeDewatermark.exe`（733,696 字节）
+- SHA-256：`528C040852D360FC62E41B27DD506A9A131B60B1E8CD95A95F32FD678E37491C`
 - 新增源码：`watermark_remover\GenericWatermarkRemover.cs`；内置资源：`watermark_templates\generic_dark_watermark_mask_2000x3000.png`（只包含水印位置黑白模板）。
 - v1.2.1：新增“只标记水印位置（红框）”复选框和 `--mark-only` 参数；只输出红框预览图，不修改照片像素。
 - v1.2.2：修正 mask 来源（正差值→绝对差值），补上漏标的 1 个图标及框不全的部分；去除模式同样覆盖漏掉的水印。

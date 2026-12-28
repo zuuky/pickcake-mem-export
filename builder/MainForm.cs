@@ -73,7 +73,7 @@ namespace PixCakeMemExport
             title.ForeColor = Color.White;
             header.Controls.Add(title);
             Label ver = new Label();
-            ver.Text = "v2.14.5";
+            ver.Text = "v2.14.6";
             ver.AutoSize = true;
             ver.Location = new Point(1215, 15);
             ver.Anchor = AnchorStyles.Top | AnchorStyles.Right;

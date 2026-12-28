@@ -11,7 +11,10 @@ $resource2 = $mask2 + ",PixCakeMemExport.watermark_mask_2160x2880.png"
 $alpha = Join-Path (Split-Path -Parent $here) "watermark_templates\generic_watermark_alpha_2000x3000.png"
 $resource3 = $alpha + ",PixCakeMemExport.watermark_alpha_2000x3000.png"
 $out = Join-Path (Split-Path -Parent $here) "PixCakeMemExport.exe"
-& $csc /nologo /target:winexe /platform:x64 /optimize+ /codepage:65001 /win32manifest:"$here\app.manifest" /win32icon:"$here\app.ico" /out:$out /r:System.dll /r:System.Core.dll /r:System.Drawing.dll /r:System.Windows.Forms.dll /r:System.Numerics.dll "/resource:$resource" "/resource:$resource2" "/resource:$resource3" $sources
+$resourceArgs = @("/resource:$resource", "/resource:$resource2", "/resource:$resource3")
+$cacheDir = Join-Path (Split-Path -Parent $here) "watermark_templates"
+Get-ChildItem -LiteralPath $cacheDir -File | Where-Object { $_.Name -match '^[0-9a-f]{64}_[0-9]+x[0-9]+\.png$' } | ForEach-Object { $resourceArgs += ("/resource:" + $_.FullName + ",PixCakeMemExport.cached_" + $_.Name) }
+& $csc /nologo /target:winexe /platform:x64 /optimize+ /codepage:65001 /win32manifest:"$here\app.manifest" /win32icon:"$here\app.ico" /out:$out /r:System.dll /r:System.Core.dll /r:System.Drawing.dll /r:System.Windows.Forms.dll /r:System.Numerics.dll $resourceArgs $sources
 if ($LASTEXITCODE -ne 0) { throw "编译失败，退出码 $LASTEXITCODE" }
 # Work directories managed by sandboxed tools may inherit a Low integrity label.
 # Set Medium so the exported exe can run normally and read the PixCake process.
