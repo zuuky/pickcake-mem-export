@@ -593,6 +593,73 @@ namespace PixCakeMemExport
             return true;
         }
 
+        // PixCake 10.0.5.x stores the current edited preview with a tiled, ~3% white
+        // preview watermark. Its decoded RGB24 cache therefore includes that overlay.
+        // When memory also has (a) the clean original and (b) a watermarked copy of the
+        // original, the white-alpha blend can be inverted exactly using the three frames:
+        //   W(x) = 255 - (255-x)*(1-alpha)
+        //   E = 255 - (255-C)*(255-A)/(255-D)
+        // A = clean original, D = watermarked original, C = watermarked edited preview.
+        private static byte[] RemoveWhiteWatermark(byte[] edited, byte[] cleanOriginal, byte[] watermarkedOriginal)
+        {
+            if (edited == null || cleanOriginal == null || watermarkedOriginal == null) return null;
+            if (edited.Length != cleanOriginal.Length || edited.Length != watermarkedOriginal.Length) return null;
+            byte[] result = new byte[edited.Length];
+            for (int i = 0; i < edited.Length; i++)
+            {
+                int c = edited[i], a = cleanOriginal[i], d = watermarkedOriginal[i];
+                if (d >= 255) { result[i] = (byte)c; continue; }
+                double v = 255.0 - (255.0 - c) * (255.0 - a) / (255.0 - d);
+                if (v < 0.0) v = 0.0; else if (v > 255.0) v = 255.0;
+                result[i] = (byte)(int)Math.Floor(v + 0.5);
+            }
+            return result;
+        }
+
+        private static bool TryRestoreUnwatermarkedGroups(ScanResult res, OriginalReference originalRef, int width, int height, out ImageGroup cleanBase, out ImageGroup watermarkReference)
+        {
+            cleanBase = null; watermarkReference = null;
+            if (res == null || originalRef == null || res.Groups.Count < 3) return false;
+            foreach (ImageGroup g in res.Groups)
+            {
+                if (cleanBase == null || g.OriginalError < cleanBase.OriginalError) cleanBase = g;
+            }
+            ImageGroup editedBeforeClean = null;
+            foreach (ImageGroup g in res.Groups)
+            {
+                if (g == cleanBase) continue;
+                if (editedBeforeClean == null || g.OriginalError > editedBeforeClean.OriginalError) editedBeforeClean = g;
+            }
+            if (editedBeforeClean == null || editedBeforeClean == cleanBase) return false;
+            // Find a lower-error watermarked copy of the original. Its diff from the clean
+            // original is small-amplitude, sparse and spread over the whole frame.
+            foreach (ImageGroup g in res.Groups)
+            {
+                if (g == cleanBase || g == editedBeforeClean) continue;
+                if (g.OriginalError >= editedBeforeClean.OriginalError) continue;
+                DiffInfo d = ImageMath.ComputeDiff(cleanBase.Rep.Rgb, g.Rep.Rgb, width, height);
+                if (d == null || !IsFullSparse(d) || d.MaxDiff <= 0 || d.MaxDiff > 96) continue;
+                if (watermarkReference == null || g.OriginalError < watermarkReference.OriginalError) watermarkReference = g;
+            }
+            if (watermarkReference == null) return false;
+            bool restored = false;
+            foreach (ImageGroup g in res.Groups)
+            {
+                if (g == cleanBase || g == watermarkReference) continue;
+                byte[] cleaned = RemoveWhiteWatermark(g.Rep.Rgb, cleanBase.Rep.Rgb, watermarkReference.Rep.Rgb);
+                if (cleaned == null) continue;
+                DiffInfo before = ImageMath.ComputeDiff(cleanBase.Rep.Rgb, g.Rep.Rgb, width, height);
+                DiffInfo after = ImageMath.ComputeDiff(cleanBase.Rep.Rgb, cleaned, width, height);
+                if (before == null || after == null || !IsFullSparse(before) || after.SumAbs >= before.SumAbs * 0.85) continue;
+                string newHash = ImageMath.Sha256Hex(cleaned);
+                foreach (Candidate c in g.Members) { c.Rgb = cleaned; c.Hash = newHash; c.Dewatermarked = true; }
+                g.Hash = newHash;
+                g.OriginalError = originalRef.MatchScore(SamplePhotoSignature(cleaned, width, height));
+                restored = true;
+            }
+            return restored;
+        }
+
         private static bool HasNearIdenticalSpreadNeighbours(DiffInfo[,] diffs, int n, int bestIdx)
         {
             int first = -1, count = 0;
@@ -636,40 +703,86 @@ namespace PixCakeMemExport
             int n = res.Groups.Count;
             if (originalRef != null && res.OriginalMatched)
             {
-                // PixCake 10.0.5.x keeps its current preview in RGB24 without a watermark
-                // overlay. All clusters kept above resemble the uploaded original; the
-                // edited preview (when present) is the confirmed outlier with the largest
-                // original error. With a single cluster we can simply return that cache.
+                // PixCake 10.0.5.x keeps its current preview in RGB24. The edited preview may
+                // carry its tiled preview watermark even when the original cache is clean.
+                // Score every cluster against the uploaded original first, then restore the
+                // clean edited pixels from the watermark references held in the same memory.
+                foreach (ImageGroup g in res.Groups)
+                    g.OriginalError = originalRef.MatchScore(SamplePhotoSignature(g.Rep.Rgb, width, height));
+                ImageGroup cleanBase = null;
+                foreach (ImageGroup g in res.Groups)
+                    if (cleanBase == null || g.OriginalError < cleanBase.OriginalError) cleanBase = g;
+                ImageGroup watermarkReference = null;
+                ImageGroup helperBase = null;
+                bool restored = TryRestoreUnwatermarkedGroups(res, originalRef, width, height, out helperBase, out watermarkReference);
+                if (helperBase != null) cleanBase = helperBase;
                 ImageGroup chosen = null;
-                double chosenOriginalScore = double.MinValue;
                 foreach (ImageGroup g in res.Groups)
                 {
-                    double sc = originalRef.MatchScore(SamplePhotoSignature(g.Rep.Rgb, width, height));
-                    if (sc < originalThreshold && sc > chosenOriginalScore) { chosen = g; chosenOriginalScore = sc; }
+                    if (g == watermarkReference || g == cleanBase) continue;
+                    if (chosen == null || g.OriginalError > chosen.OriginalError) chosen = g;
                 }
-                if (chosen == null) chosen = res.Groups[0];
+                if (chosen == null) chosen = cleanBase;
+                bool hasEdited = chosen != null && cleanBase != null && chosen != cleanBase;
                 res.Best = chosen;
-                chosen.IsBest = true;
-                bool hasEdited = res.Groups.Count > 1;
+                if (chosen != null) chosen.IsBest = true;
+                res.Original = hasEdited ? cleanBase : null;
+                if (cleanBase != null) cleanBase.IsOriginal = hasEdited;
+                if (hasEdited) res.BestOriginalDiff = ImageMath.ComputeDiff(chosen.Rep.Rgb, cleanBase.Rep.Rgb, width, height);
                 foreach (ImageGroup g in res.Groups)
                 {
+                    string pct = (g.OriginalError * 100.0 / 255.0).ToString("F2", CultureInfo.InvariantCulture) + "%";
                     if (g == chosen)
                     {
-                        g.Role = hasEdited ? "已编辑（原图确认，推荐）" : "当前缓存（推荐）";
-                        g.Note = hasEdited
-                            ? "原图确认范围内的最新编辑预览；原图误差 " + (chosenOriginalScore * 100.0 / 255.0).ToString("F2", CultureInfo.InvariantCulture) + "%，逐字节一致副本 " + chosen.Members.Count.ToString() + " 个"
-                            : "当前图片的完整照片缓存；逐字节一致副本 " + chosen.Members.Count.ToString() + " 个";
+                        if (!hasEdited)
+                        {
+                            g.Role = "当前缓存（推荐）";
+                            g.Note = "当前图片的完整照片缓存；逐字节一致副本 " + g.Members.Count.ToString() + " 个";
+                        }
+                        else if (g.Rep.Dewatermarked)
+                        {
+                            g.Role = "已编辑（已去水印，推荐）";
+                            g.Note = "改动最大的编辑版本；已用无水印原图与带水印原图自动还原并去除预览水印；原图误差 " + pct + "，逐字节一致副本 " + g.Members.Count.ToString() + " 个";
+                        }
+                        else
+                        {
+                            g.Role = "已编辑（原图确认，推荐）";
+                            g.Note = "改动最大的编辑版本；原图误差 " + pct + "，逐字节一致副本 " + g.Members.Count.ToString() + " 个";
+                        }
+                    }
+                    else if (g == watermarkReference)
+                    {
+                        g.Role = "水印参照（仅用于还原，不导出）";
+                        g.Note = "原图＋预览水印；用于从带水印编辑预览中还原无水印像素，原图误差 " + pct + "；逐字节一致副本 " + g.Members.Count.ToString() + " 个";
+                    }
+                    else if (g == cleanBase)
+                    {
+                        g.Role = "编辑前原图（无水印）";
+                        g.Note = "编辑前对照；逐字节一致副本 " + g.Members.Count.ToString() + " 个";
                     }
                     else
                     {
-                        g.Role = "其他编辑阶段";
-                        g.Note = "同样接近上传原图，但不是当前推荐预览；逐字节一致副本 " + g.Members.Count.ToString() + " 个";
+                        g.Role = g.Rep.Dewatermarked ? "其他编辑阶段（已去水印）" : "其他编辑阶段";
+                        g.Note = "同样接近上传原图；原图误差 " + pct + "，按改动量排在下方；逐字节一致副本 " + g.Members.Count.ToString() + " 个";
                     }
                 }
+                res.Groups.Sort(delegate(ImageGroup a, ImageGroup b)
+                {
+                    if (a == watermarkReference) return b == watermarkReference ? 0 : 1;
+                    if (b == watermarkReference) return -1;
+                    if (a == cleanBase) return b == cleanBase ? 0 : 1;
+                    if (b == cleanBase) return -1;
+                    int k = b.OriginalError.CompareTo(a.OriginalError);
+                    if (k != 0) return k;
+                    return a.Rep.Address.CompareTo(b.Rep.Address);
+                });
                 res.AutoSucceeded = true;
-                res.Summary = hasEdited
-                    ? "自动识别成功（原图确认的编辑版本）：推荐 " + chosen.Rep.AddressHex + "（" + chosen.Rep.DimensionText + "）。"
-                    : "自动识别成功：找到当前图片的完整照片缓存 " + chosen.Rep.AddressHex + "（" + chosen.Rep.DimensionText + "）。";
+                if (!hasEdited)
+                    res.Summary = "自动识别成功：找到当前图片的完整照片缓存 " + chosen.Rep.AddressHex + "（" + chosen.Rep.DimensionText + "）。";
+                else if (restored)
+                    res.Summary = "自动识别成功：已按改动量选择编辑版本并还原无水印预览 " + chosen.Rep.AddressHex + "（" + chosen.Rep.DimensionText + "）。";
+                else
+                    res.Summary = "自动识别成功（原图确认的编辑版本）：推荐 " + chosen.Rep.AddressHex + "（" + chosen.Rep.DimensionText + "）；候选按原图误差从大到小排列。";
                 return;
             }
             if (n == 1 && res.Groups[0].Members.Count >= 2)

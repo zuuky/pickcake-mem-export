@@ -32,6 +32,7 @@ namespace PixCakeMemExport
         public byte[] Rgb;
         public string Hash;
         public bool FromManual;
+        public bool Dewatermarked;
         public ImageGroup Group;
 
         public string AddressHex { get { return "0x" + Address.ToString("X"); } }
@@ -49,6 +50,7 @@ namespace PixCakeMemExport
         public double AvgSpreadDiff;
         public bool IsBest;
         public bool IsOriginal;
+        public double OriginalError = double.MaxValue;
 
         public string AddressText
         {

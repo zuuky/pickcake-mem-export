@@ -117,6 +117,8 @@ namespace PixCakeMemExport
             }
             else
             {
+                if (session != null) { try { session.Dispose(); } catch { } session = null; }
+                connectedPid = 0;
                 lblProcessStatus.Text = "未找到 pixcake.exe 进程";
                 lblProcessStatus.ForeColor = Color.Firebrick;
                 Log("未找到 pixcake.exe。请先启动 PixCake 并打开需要导出的图片，然后点击“刷新进程”。");
@@ -271,17 +273,23 @@ namespace PixCakeMemExport
 
         private void StartScan()
         {
-            if (session == null)
-            {
-                MessageBox.Show(this, "请先连接 PixCake 进程。", "尚未连接", MessageBoxButtons.OK, MessageBoxIcon.Information);
-                return;
-            }
             if (scanThread != null && scanThread.IsAlive) return;
             if (originalRef == null)
             {
                 MessageBox.Show(this, "请先上传当前图片对应的原图（必选）。\n\n程序只通过上传原图检索内存，不再读取 PixCake 缓存元数据。请在左侧点“上传原图...”选择原图，再点“扫描识别”。", "请先上传原图", MessageBoxButtons.OK, MessageBoxIcon.Information);
                 return;
             }
+            // 每次点击扫描都先重新枚举 pixcake.exe、更新进程列表并重新打开只读句柄，
+            // 避免继续使用已换图/已重启后旧 handle 或旧的进程快照，导致读到的内存不完整。
+            Log("扫描前自动刷新 PixCake 进程列表并重新连接…");
+            RefreshProcesses(true);
+            if (session == null)
+            {
+                lblAutoResult.Text = "未找到可连接的 pixcake.exe，请打开 PixCake 后重试。";
+                Log("扫描前刷新进程失败：未找到可连接的 pixcake.exe。");
+                return;
+            }
+            Log("扫描前已刷新进程，只读连接 PID " + connectedPid.ToString() + "。");
             meta = PixCakeMeta.InferFromOriginal(originalRef.FilePath, originalRef.Width, originalRef.Height);
             ApplyMetaToFields(false);
             int w, h;
@@ -376,7 +384,7 @@ namespace PixCakeMemExport
                 if (IsRelatedGroup(g)) Log("  " + g.Role + " | " + g.AddressText + " | " + g.FormatText + " | " + g.Note);
                 else hidden++;
             }
-            if (hidden > 0) Log("另有 " + hidden.ToString() + " 个内容明显无关的其它缓存图像未在候选列表中显示。");
+            if (hidden > 0) Log("另有 " + hidden.ToString() + " 个内部参照或其它缓存图像未在候选列表中显示。");
             lblAutoResult.Text = r.Summary;
             Log(r.Summary);
             if (r.OriginalMatched) Log("已按上传原图内容确认照片簇（原图相似误差 " + (r.OriginalScore * 100.0 / 255.0).ToString("F2", CultureInfo.InvariantCulture) + "%，越小越像）。");
@@ -404,7 +412,7 @@ namespace PixCakeMemExport
 
         private static bool IsRelatedGroup(ImageGroup g)
         {
-            return g.IsBest || g.IsOriginal || g.Role == "其他编辑阶段" || g.Role.StartsWith("带水印") || g.Role.StartsWith("干净");
+            return g.IsBest || g.IsOriginal || g.Role.StartsWith("其他编辑阶段") || g.Role.StartsWith("带水印") || g.Role.StartsWith("干净");
         }
 
         private void PopulateCandidates(ScanResult r)

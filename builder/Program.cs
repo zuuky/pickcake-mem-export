@@ -11,8 +11,8 @@ using System.Windows.Forms;
 [assembly: AssemblyTitle("PixCake 内存图片导出器")]
 [assembly: AssemblyDescription("从 PixCake 进程内存缓存中提取已编辑图片，支持自动识别和手动参数")]
 [assembly: AssemblyProduct("PixCakeMemExport")]
-[assembly: AssemblyVersion("2.9.0.0")]
-[assembly: AssemblyFileVersion("2.9.0.0")]
+[assembly: AssemblyVersion("2.10.0.0")]
+[assembly: AssemblyFileVersion("2.10.0.0")]
 
 namespace PixCakeMemExport
 {
@@ -112,11 +112,11 @@ namespace PixCakeMemExport
                         int hidden = 0;
                         foreach (ImageGroup g in r.Groups)
                         {
-                            if (g.IsBest || g.IsOriginal || g.Role == "其他编辑阶段" || g.Role.StartsWith("带水印") || g.Role.StartsWith("干净"))
+                            if (g.IsBest || g.IsOriginal || g.Role.StartsWith("其他编辑阶段") || g.Role.StartsWith("带水印") || g.Role.StartsWith("干净"))
                                 logLine("  " + g.Role + " | " + g.AddressText + " | " + g.FormatText + " | " + g.Note);
                             else hidden++;
                         }
-                        if (hidden > 0) logLine("  （另有 " + hidden + " 个明显无关的其它缓存图像已省略）");
+                        if (hidden > 0) logLine("  （另有 " + hidden + " 个内部参照或无关缓存图像已省略）");
                         if (!r.AutoSucceeded || r.Best == null) throw new Exception("自动识别未能确认当前编辑版本；请使用 --manual 指定地址或从 GUI 的候选列表中选择。");
                         ImageGroup chosen = r.Best;
                         Candidate img = chosen.Rep;
