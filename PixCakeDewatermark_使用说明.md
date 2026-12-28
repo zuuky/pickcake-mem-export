@@ -1,4 +1,4 @@
-# PixCakeDewatermark.exe 使用说明（v1.2.4）
+# PixCakeDewatermark.exe 使用说明（v1.2.5）
 
 专门去除 PixCake 10.0.5.x 预览水印的独立程序（图形界面 + 命令行）。**v1.2 起 2000×3000 的导出图不再需要原图、不再需要 PixCake 运行、也不再依赖带水印原图 D。**
 
@@ -53,12 +53,13 @@ PixCakeDewatermark.exe --input "带水印图.png" --original "原图.jpg" --out 
 
 ## 文件与构建
 
-- 版本：v1.2.4.0
-- 文件：`PixCakeDewatermark.exe`（94,208 字节）
-- SHA-256：`D53FCA34E3FCE845E343F39FC038A6418126BE7F7C6E0EA4A3FDBE79A6508DA2`
+- 版本：v1.2.5.0
+- 文件：`PixCakeDewatermark.exe`（731,648 字节）
+- SHA-256：`4DE1CDFE6684D306C0A34107B42474AC7302E0D57902E2C39CA4A061FFEEC575`
 - 新增源码：`watermark_remover\GenericWatermarkRemover.cs`；内置资源：`watermark_templates\generic_dark_watermark_mask_2000x3000.png`（只包含水印位置黑白模板）。
 - v1.2.1：新增“只标记水印位置（红框）”复选框和 `--mark-only` 参数；只输出红框预览图，不修改照片像素。
 - v1.2.2：修正 mask 来源（正差值→绝对差值），补上漏标的 1 个图标及框不全的部分；去除模式同样覆盖漏掉的水印。
 - v1.2.3：删除写死的 39 框坐标表；红框数量改为对 mask 连通域动态统计，当前模板为 39。
 - v1.2.4：新增 2160×2880 的 31 框模板，main 导出的该尺寸图现在可以 --mark-only 画红框；通用“去水印”仍只支持 2000×3000。
+- v1.2.5：红框标记取消尺寸限制。没有精确 mask 的尺寸会按宽度缩放并 FFT 配准水印层，动态得到当前画布上的所有水印框（已实测 1800×2400、1280×1707、2160×2160、2160×1600）。
 - 构建：`powershell -ExecutionPolicy Bypass -File .\watermark_remover\build.ps1`

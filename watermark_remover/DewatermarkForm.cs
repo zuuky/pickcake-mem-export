@@ -71,7 +71,7 @@ namespace PixCakeMemExport
             title.Font = new Font("Microsoft YaHei UI", 15F, FontStyle.Bold, GraphicsUnit.Point);
             title.ForeColor = Color.White; header.Controls.Add(title);
             Label ver = new Label();
-            ver.Text = "v1.2.4"; ver.AutoSize = true; ver.Location = new Point(1035, 16);
+            ver.Text = "v1.2.5"; ver.AutoSize = true; ver.Location = new Point(1035, 16);
             ver.Font = new Font("Segoe UI", 10F, FontStyle.Bold, GraphicsUnit.Point); ver.ForeColor = Color.FromArgb(142, 174, 214);
             header.Controls.Add(ver);
             Label sub = new Label();

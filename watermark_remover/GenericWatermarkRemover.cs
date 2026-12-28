@@ -4,6 +4,7 @@ using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Drawing.Imaging;
 using System.IO;
+using System.Numerics;
 using System.Reflection;
 using System.Runtime.InteropServices;
 
@@ -73,15 +74,15 @@ namespace PixCakeMemExport
         public static byte[] CreateMarked(byte[] input, int width, int height, out string info)
         {
             info = "";
-            if ((width != 2000 || height != 3000) && (width != 2160 || height != 2880))
-            { info = "红框标记目前支持 2000×3000 和 2160×2880 预览图（实际 " + width.ToString() + "×" + height.ToString() + "）。"; return null; }
             if (input == null || input.Length != width * height * 3) { info = "输入像素长度不正确。"; return null; }
+            // Exact precomputed masks are fast paths. For every other size, register the
+            // canonical watermark opacity layer against the image and transform its boxes.
             bool[] mask = BuildMask(width, height);
-            if (mask == null) { info = "内置水印位置模板缺失或读取失败。"; return null; }
-            // Count and box the actual watermark components detected in the mask.
-            // Do not use a fixed number: the same detector works for any mask with a different icon count.
-            List<Rectangle> boxes = FindMaskBoxes(mask, width, height);
-            if (boxes.Count == 0) { info = "当前模板没有检测到水印图标。"; return null; }
+            List<Rectangle> boxes;
+            string registrationInfo = "";
+            if (mask != null) boxes = FindMaskBoxes(mask, width, height);
+            else boxes = FindRegisteredBoxes(input, width, height, out registrationInfo);
+            if (boxes == null || boxes.Count == 0) { info = string.IsNullOrEmpty(registrationInfo) ? "没有检测到水印图标。" : registrationInfo; return null; }
             byte[] output = (byte[])input.Clone();
             int thickness = 4;
             foreach (Rectangle box in boxes)
@@ -100,7 +101,7 @@ namespace PixCakeMemExport
                     }
                 }
             }
-            info = "红框标记：共标出 " + boxes.Count.ToString() + " 处水印图标；没有修改图片其它像素。";
+            info = (string.IsNullOrEmpty(registrationInfo) ? "" : registrationInfo + " ") + "红框标记：共标出 " + boxes.Count.ToString() + " 处水印图标；没有修改图片其它像素。";
             return output;
         }
 
@@ -133,6 +134,205 @@ namespace PixCakeMemExport
                 if (area >= 200) boxes.Add(new Rectangle(minX, minY, maxX - minX + 1, maxY - minY + 1));
             }
             return boxes;
+        }
+
+        // General fallback for any output size: register the canonical opacity layer by
+        // width-scale and translation using a coarse 2D FFT correlation. Then transform
+        // the canonical 39 boxes and clip them to the actual target dimensions.
+        private static List<Rectangle> FindRegisteredBoxes(byte[] input, int width, int height, out string info)
+        {
+            info = "";
+            try
+            {
+                int tw = 512, th = 768;
+                int hw = Math.Max(1, (int)Math.Round(height * (double)tw / width));
+                while (hw > 2048 && tw > 128) { tw /= 2; th = tw * 3 / 2; hw = Math.Max(1, (int)Math.Round(height * (double)tw / width)); }
+                int nx = NextPowerOfTwo(tw + tw - 1);
+                int ny = NextPowerOfTwo(th + hw - 1);
+                long total = (long)nx * ny;
+                if (total > 33554432L) { info = "水印模板配准所需内存过大。"; return null; }
+
+                byte[] smallGray;
+                using (Bitmap full = ImageMath.CreateBitmapFromRgb(input, width, height))
+                using (Bitmap small = new Bitmap(tw, hw, PixelFormat.Format24bppRgb))
+                {
+                    using (Graphics g = Graphics.FromImage(small))
+                    {
+                        g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+                        g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+                        g.CompositingMode = CompositingMode.SourceCopy;
+                        g.DrawImage(full, new Rectangle(0, 0, tw, hw), 0, 0, width, height, GraphicsUnit.Pixel);
+                    }
+                    smallGray = ReadGray(small);
+                }
+                double[] highpass = LocalHighPass(smallGray, tw, hw);
+
+                byte[] templateGray;
+                const string alphaResource = "PixCakeMemExport.watermark_alpha_2000x3000.png";
+                using (Stream s = Assembly.GetExecutingAssembly().GetManifestResourceStream(alphaResource))
+                {
+                    if (s == null) { info = "内置水印配准模板缺失。"; return null; }
+                    using (Bitmap src = new Bitmap(s))
+                    using (Bitmap bmp = new Bitmap(tw, th, PixelFormat.Format24bppRgb))
+                    {
+                        using (Graphics g = Graphics.FromImage(bmp))
+                        {
+                            g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+                            g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+                            g.CompositingMode = CompositingMode.SourceCopy;
+                            g.DrawImage(src, new Rectangle(0, 0, tw, th));
+                        }
+                        templateGray = ReadGray(bmp);
+                    }
+                }
+                double mean = 0; for (int i = 0; i < templateGray.Length; i++) mean += templateGray[i]; mean /= templateGray.Length;
+                double[] templateZero = new double[tw * th];
+                for (int i = 0; i < templateZero.Length; i++) templateZero[i] = templateGray[i] - mean;
+
+                Complex[] targetF = new Complex[nx * ny];
+                Complex[] templateF = new Complex[nx * ny];
+                for (int y = 0; y < hw; y++) for (int x = 0; x < tw; x++) targetF[y * nx + x] = new Complex(highpass[y * tw + x], 0);
+                for (int y = 0; y < th; y++) for (int x = 0; x < tw; x++) templateF[y * nx + x] = new Complex(templateZero[y * tw + x], 0);
+                Fft2D(targetF, ny, nx, false);
+                Fft2D(templateF, ny, nx, false);
+                for (int i = 0; i < targetF.Length; i++) targetF[i] *= Complex.Conjugate(templateF[i]);
+                Fft2D(targetF, ny, nx, true);
+
+                double best = 0; int bestSx = 0, bestSy = 0;
+                double minOverlap = 0.15 * tw * th;
+                // The opacity layer is vertically centred. Restricting to that band avoids
+                // locking onto an adjacent repeated watermark row with a much lower score.
+                double centerSy = (hw - th) / 2.0;
+                double syTolerance = Math.Max(6.0, th * 0.02);
+                for (int ky = 0; ky < ny; ky++)
+                {
+                    int sy = ky >= ny / 2 ? ky - ny : ky;
+                    if (Math.Abs(sy - centerSy) > syTolerance) continue;
+                    int overlapH = Math.Min(hw, sy + th) - Math.Max(0, sy);
+                    if (overlapH <= 0) continue;
+                    for (int kx = 0; kx < nx; kx++)
+                    {
+                        int sx = kx >= nx / 2 ? kx - nx : kx;
+                        // The layer shifts only a small part of a period from the horizontal centre.
+                        // Keep the search near centre so unrelated high-contrast textures at the
+                        // far edges cannot win as a partial-overlap correlation alias.
+                        if (Math.Abs(sx) > tw * 0.18) continue;
+                        int overlapW = Math.Min(tw, sx + tw) - Math.Max(0, sx);
+                        if (overlapW <= 0 || (double)overlapW * overlapH < minOverlap) continue;
+                        double v = targetF[ky * nx + kx].Real;
+                        if (v < 0) v = -v;
+                        if (v > best) { best = v; bestSx = sx; bestSy = sy; }
+                    }
+                }
+                if (best <= 0) { info = "水印模板配准失败：没有找到匹配位置。"; return null; }
+                double sxScale = (double)width / tw;
+                double syScale = (double)height / hw;
+                int dx = (int)Math.Round(bestSx * sxScale);
+                int dy = (int)Math.Round(bestSy * syScale);
+
+                bool[] canonical = BuildMask(2000, 3000);
+                if (canonical == null) { info = "内置水印位置模板缺失。"; return null; }
+                List<Rectangle> sourceBoxes = FindMaskBoxes(canonical, 2000, 3000);
+                List<Rectangle> boxes = new List<Rectangle>();
+                double scale = (double)width / 2000.0;
+                foreach (Rectangle r in sourceBoxes)
+                {
+                    int rx = (int)Math.Round(r.X * scale) + dx;
+                    int ry = (int)Math.Round(r.Y * scale) + dy;
+                    int rw = Math.Max(1, (int)Math.Round(r.Width * scale));
+                    int rh = Math.Max(1, (int)Math.Round(r.Height * scale));
+                    int x0 = Math.Max(0, rx), y0 = Math.Max(0, ry);
+                    int x1 = Math.Min(width, rx + rw), y1 = Math.Min(height, ry + rh);
+                    if (x1 > x0 && y1 > y0) boxes.Add(new Rectangle(x0, y0, x1 - x0, y1 - y0));
+                }
+                info = "水印模板配准：宽度缩放 " + scale.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture) + "，偏移 " + dx.ToString() + "," + dy.ToString() + "，交集 " + boxes.Count.ToString() + " 处。";
+                return boxes;
+            }
+            catch (Exception ex) { info = "水印模板配准失败：" + ex.Message; return null; }
+        }
+
+        private static double[] LocalHighPass(byte[] gray, int w, int h)
+        {
+            int iw = w + 1; double[] integral = new double[iw * (h + 1)];
+            for (int y = 0; y < h; y++)
+            {
+                double row = 0;
+                for (int x = 0; x < w; x++)
+                {
+                    row += gray[y * w + x];
+                    integral[(y + 1) * iw + x + 1] = integral[y * iw + x + 1] + row;
+                }
+            }
+            double[] hp = new double[w * h];
+            for (int y = 0; y < h; y++)
+            {
+                int y0 = Math.Max(0, y - 2), y1 = Math.Min(h, y + 3);
+                for (int x = 0; x < w; x++)
+                {
+                    int x0 = Math.Max(0, x - 2), x1 = Math.Min(w, x + 3);
+                    double sum = integral[y1 * iw + x1] - integral[y0 * iw + x1] - integral[y1 * iw + x0] + integral[y0 * iw + x0];
+                    hp[y * w + x] = gray[y * w + x] - sum / ((y1 - y0) * (x1 - x0));
+                }
+            }
+            return hp;
+        }
+
+        private static double[] SquareIntegral(double[] values, int w, int h)
+        {
+            int iw = w + 1; double[] integral = new double[iw * (h + 1)];
+            for (int y = 0; y < h; y++)
+            {
+                double row = 0;
+                for (int x = 0; x < w; x++)
+                {
+                    double v = values[y * w + x];
+                    row += v * v;
+                    integral[(y + 1) * iw + x + 1] = integral[y * iw + x + 1] + row;
+                }
+            }
+            return integral;
+        }
+
+        private static double RectSum(double[] integral, int iw, int x0, int y0, int x1, int y1)
+        {
+            return integral[y1 * iw + x1] - integral[y0 * iw + x1] - integral[y1 * iw + x0] + integral[y0 * iw + x0];
+        }
+
+        private static int NextPowerOfTwo(int n) { int p = 1; while (p < n) p <<= 1; return p; }
+
+        private static void Fft2D(Complex[] a, int h, int w, bool inverse)
+        {
+            for (int y = 0; y < h; y++) Fft1D(a, y * w, 1, w, inverse);
+            for (int x = 0; x < w; x++) Fft1D(a, x, w, h, inverse);
+        }
+
+        private static void Fft1D(Complex[] a, int offset, int stride, int n, bool inverse)
+        {
+            for (int i = 1, j = 0; i < n; i++)
+            {
+                int bit = n >> 1;
+                for (; (j & bit) != 0; bit >>= 1) j ^= bit;
+                j ^= bit;
+                if (i < j) { Complex t = a[offset + i * stride]; a[offset + i * stride] = a[offset + j * stride]; a[offset + j * stride] = t; }
+            }
+            for (int len = 2; len <= n; len <<= 1)
+            {
+                double angle = 2.0 * Math.PI / len * (inverse ? 1.0 : -1.0);
+                Complex wlen = new Complex(Math.Cos(angle), Math.Sin(angle));
+                int half = len >> 1;
+                for (int i = 0; i < n; i += len)
+                {
+                    Complex w = Complex.One;
+                    for (int j = 0; j < half; j++)
+                    {
+                        int i1 = offset + (i + j) * stride;
+                        int i2 = offset + (i + j + half) * stride;
+                        Complex u = a[i1]; Complex v = a[i2] * w;
+                        a[i1] = u + v; a[i2] = u - v; w *= wlen;
+                    }
+                }
+            }
+            if (inverse) for (int i = 0; i < n; i++) a[offset + i * stride] /= n;
         }
 
         private static void SetRed(byte[] data, int width, int x, int y)

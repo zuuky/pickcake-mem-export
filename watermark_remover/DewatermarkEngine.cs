@@ -149,7 +149,7 @@ namespace PixCakeMemExport
         private static bool RunCore(string input, string original, string output, double threshold, int pid,
             Action<string> L, Action<int, string> progress, Func<bool> cancelled, bool markOnly)
         {
-            L("===== PixCake 预览水印去除 v1.2.4 =====");
+            L("===== PixCake 预览水印去除 v1.2.5 =====");
             L("时间: " + DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss"));
             L("输入带水印图片: " + (string.IsNullOrEmpty(input) ? "(空)" : Path.GetFullPath(input)));
             if (string.IsNullOrEmpty(input) || !File.Exists(input)) { L("失败：输入图片不存在。"); return false; }
@@ -164,10 +164,8 @@ namespace PixCakeMemExport
 
             // v1.2: The dark watermark on this PC can be removed WITHOUT D and without
             // the original/PixCake. Use the embedded generic templates for previews.
-            bool canMark = (iw == 2000 && ih == 3000) || (iw == 2160 && ih == 2880);
             if (markOnly)
             {
-                if (!canMark) { L("失败：红框标记目前支持 2000×3000 或 2160×2880 预览图。"); return false; }
                 L("模式: 只标记水印位置（红框），不修改图片像素；不依赖原图/D/PixCake。");
                 return SaveMarked(inputRgb, iw, ih, output, L);
             }
