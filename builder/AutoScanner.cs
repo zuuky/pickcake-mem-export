@@ -718,12 +718,31 @@ namespace PixCakeMemExport
         {
             if (edited == null || cleanOriginal == null || watermarkedOriginal == null) return null;
             if (edited.Length != cleanOriginal.Length || edited.Length != watermarkedOriginal.Length) return null;
+            // The new PC watermark is a translucent gray logo (with both brighter and darker
+            // strokes), not a white overlay. For a linear alpha blend D = (1-a)A + tint,
+            // C = (1-a)B + tint, and per-channel m = 1-a can be estimated from D versus A.
+            // Then B = A + (C-D)/m. This cancels the logo in edited areas without the
+            // uncontrolled division of the old white-only formula (which made color blocks).
+            double[] slope = new double[3];
+            for (int ch = 0; ch < 3; ch++)
+            {
+                double sx = 0, sy = 0, sxx = 0, sxy = 0; long n = 0;
+                for (int i = ch; i < edited.Length; i += 3)
+                {
+                    int a = cleanOriginal[i], d = watermarkedOriginal[i];
+                    if (Math.Abs(d - a) < 3) continue;
+                    sx += a; sy += d; sxx += (double)a * a; sxy += (double)d * a; n++;
+                }
+                double den = n * sxx - sx * sx;
+                double m = n > 1000 && den > 0 ? (n * sxy - sx * sy) / den : 1.0;
+                if (double.IsNaN(m) || m < 0.5 || m > 1.05) m = 1.0;
+                slope[ch] = m;
+            }
             byte[] result = new byte[edited.Length];
             for (int i = 0; i < edited.Length; i++)
             {
                 int c = edited[i], a = cleanOriginal[i], d = watermarkedOriginal[i];
-                if (d >= 255) { result[i] = (byte)c; continue; }
-                double v = 255.0 - (255.0 - c) * (255.0 - a) / (255.0 - d);
+                double v = a + (c - d) / slope[i % 3];
                 if (v < 0.0) v = 0.0; else if (v > 255.0) v = 255.0;
                 result[i] = (byte)(int)Math.Floor(v + 0.5);
             }

@@ -73,15 +73,26 @@ namespace PixCakeMemExport
 
         public static byte[] CreateMarked(byte[] input, int width, int height, out string info)
         {
+            return CreateMarked(input, width, height, null, null, out info);
+        }
+
+        public static byte[] CreateMarked(byte[] input, int width, int height, byte[] cleanOriginal, byte[] watermarkedOriginal, out string info)
+        {
             info = "";
             if (input == null || input.Length != width * height * 3) { info = "输入像素长度不正确。"; return null; }
             // Exact precomputed masks are fast paths. For every other size, register the
             // canonical watermark opacity layer against the image and transform its boxes.
-            bool[] mask = BuildMask(width, height);
-            List<Rectangle> boxes;
+            List<Rectangle> boxes = null;
             string registrationInfo = "";
-            if (mask != null) boxes = FindMaskBoxes(mask, width, height);
-            else boxes = FindRegisteredBoxes(input, width, height, out registrationInfo);
+            if (cleanOriginal != null && watermarkedOriginal != null && cleanOriginal.Length == input.Length && watermarkedOriginal.Length == input.Length)
+                boxes = FindReferenceDifferenceBoxes(cleanOriginal, watermarkedOriginal, width, height);
+            if (boxes != null && boxes.Count > 0) registrationInfo = "水印参照差分：精确定位；";
+            else
+            {
+                bool[] mask = BuildMask(width, height);
+                if (mask != null) boxes = FindMaskBoxes(mask, width, height);
+                else boxes = FindRegisteredBoxes(input, width, height, out registrationInfo);
+            }
             if (boxes == null || boxes.Count == 0) { info = string.IsNullOrEmpty(registrationInfo) ? "没有检测到水印图标。" : registrationInfo; return null; }
             byte[] output = (byte[])input.Clone();
             int thickness = 4;
@@ -103,6 +114,50 @@ namespace PixCakeMemExport
             }
             info = (string.IsNullOrEmpty(registrationInfo) ? "" : registrationInfo + " ") + "红框标记：共标出 " + boxes.Count.ToString() + " 处水印图标；没有修改图片其它像素。";
             return output;
+        }
+
+        // When the scan has the actual clean A and watermarked D previews, their
+        // absolute difference is the exact watermark mask for this image, independent
+        // of our canonical registration. Return every real icon with its true bounds.
+        private static List<Rectangle> FindReferenceDifferenceBoxes(byte[] cleanOriginal, byte[] watermarkedOriginal, int width, int height)
+        {
+            int n = width * height;
+            if (cleanOriginal.Length != n * 3 || watermarkedOriginal.Length != n * 3) return null;
+            bool[] active = new bool[n]; int count = 0;
+            for (int i = 0; i < n; i++)
+            {
+                int o = i * 3;
+                int dr = Math.Abs(watermarkedOriginal[o] - cleanOriginal[o]);
+                int dg = Math.Abs(watermarkedOriginal[o + 1] - cleanOriginal[o + 1]);
+                int db = Math.Abs(watermarkedOriginal[o + 2] - cleanOriginal[o + 2]);
+                int d = Math.Max(dr, Math.Max(dg, db));
+                if (d >= 3) { active[i] = true; count++; }
+            }
+            if (count == 0) return null;
+            // Dilate 5x5 to join the bright/dark glyph strokes; keep separate icons separate.
+            bool[] horiz = new bool[n]; bool[] dilated = new bool[n];
+            const int radius = 2;
+            for (int y = 0; y < height; y++)
+            {
+                int row = y * width, run = 0;
+                for (int x = -radius; x < width + radius; x++)
+                {
+                    int add = x + radius; if (add < width) run += active[row + add] ? 1 : 0;
+                    int rem = x - radius - 1; if (rem >= 0) run -= active[row + rem] ? 1 : 0;
+                    if (x >= 0 && x < width) horiz[row + x] = run > 0;
+                }
+            }
+            for (int x = 0; x < width; x++)
+            {
+                int run = 0;
+                for (int y = -radius; y < height + radius; y++)
+                {
+                    int add = y + radius; if (add < height) run += horiz[add * width + x] ? 1 : 0;
+                    int rem = y - radius - 1; if (rem >= 0) run -= horiz[rem * width + x] ? 1 : 0;
+                    if (y >= 0 && y < height) dilated[y * width + x] = run > 0;
+                }
+            }
+            return FindMaskBoxes(dilated, width, height);
         }
 
         private static List<Rectangle> FindMaskBoxes(bool[] mask, int width, int height)

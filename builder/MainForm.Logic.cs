@@ -638,6 +638,11 @@ namespace PixCakeMemExport
             o.SaveBefore = false;
             o.SaveReport = false;
             o.BoxWatermarks = chkBoxWatermarks.Checked;
+            if (scanResult != null)
+            {
+                if (scanResult.Original != null && scanResult.Original.Rep != null) o.WatermarkCleanRgb = scanResult.Original.Rep.Rgb;
+                if (scanResult.WatermarkReference != null && scanResult.WatermarkReference.Rep != null) o.WatermarkReferenceRgb = scanResult.WatermarkReference.Rep.Rgb;
+            }
             o.ProcessId = connectedPid;
             o.SourceDescription = activeSource;
             return o;

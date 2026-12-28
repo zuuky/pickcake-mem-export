@@ -17,6 +17,8 @@ namespace PixCakeMemExport
         public bool SaveBefore = true;
         public bool SaveReport = true;
         public bool BoxWatermarks;
+        public byte[] WatermarkCleanRgb;
+        public byte[] WatermarkReferenceRgb;
         public bool Overwrite;
         public int ProcessId;
         public string SourceDescription = "";
@@ -50,7 +52,7 @@ namespace PixCakeMemExport
             if (opt.BoxWatermarks)
             {
                 string boxInfo;
-                byte[] marked = GenericWatermarkRemover.CreateMarked(image.Rgb, image.Width, image.Height, out boxInfo);
+                byte[] marked = GenericWatermarkRemover.CreateMarked(image.Rgb, image.Width, image.Height, opt.WatermarkCleanRgb, opt.WatermarkReferenceRgb, out boxInfo);
                 if (marked != null)
                 {
                     exportRgb = marked;

@@ -11,8 +11,8 @@ using System.Windows.Forms;
 [assembly: AssemblyTitle("PixCake 内存图片导出器")]
 [assembly: AssemblyDescription("从 PixCake 进程内存缓存中提取已编辑图片，支持自动识别和手动参数")]
 [assembly: AssemblyProduct("PixCakeMemExport")]
-[assembly: AssemblyVersion("2.14.4.0")]
-[assembly: AssemblyFileVersion("2.14.4.0")]
+[assembly: AssemblyVersion("2.14.5.0")]
+[assembly: AssemblyFileVersion("2.14.5.0")]
 
 namespace PixCakeMemExport
 {
@@ -131,6 +131,8 @@ namespace PixCakeMemExport
                         opt.Overwrite = HasArg(args, "--overwrite");
                         opt.ProcessId = pid;
                         opt.SourceDescription = chosen.Role + " @ " + chosen.Rep.AddressHex + "（自动识别）";
+                        if (r.Original != null && r.Original.Rep != null) opt.WatermarkCleanRgb = r.Original.Rep.Rgb;
+                        if (r.WatermarkReference != null && r.WatermarkReference.Rep != null) opt.WatermarkReferenceRgb = r.WatermarkReference.Rep.Rgb;
                         if (opt.SaveBefore)
                         {
                             opt.Original = r.Original.Rep;
