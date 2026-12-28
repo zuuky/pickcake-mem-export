@@ -25,6 +25,7 @@ namespace PixCakeMemExport
         public bool ScreenMatched;
         public double OriginalScore = double.MaxValue;
         public bool OriginalMatched;
+        public string Diagnostics = "";
     }
 
     public static class AutoScanner
@@ -45,6 +46,8 @@ namespace PixCakeMemExport
             progress("正在枚举可读内存区域...", 1, 100);
             ScanResult fallback = null;
             ScanResult originalOnlyFallback = null;
+            StringBuilder diag = new StringBuilder();
+            diag.AppendLine("扫描目标: " + width.ToString() + "×" + height.ToString() + "，阈值 " + originalThresholdPercent.ToString("0.##", CultureInfo.InvariantCulture) + "%，原图: " + (originalRef != null ? originalRef.FilePath : "(null)"));
             // Current supported PixCake (10.0.5.x) normally stores previews as RGB24.
             // If that layout only contains the unedited original, also check the
             // 32-bit layouts used by some versions/tools of the same 10.0.5 series.
@@ -72,6 +75,7 @@ namespace PixCakeMemExport
                     progress((relaxed ? "正在按高细节照片阈值搜索 " : "正在搜索 ") + fmt.Name + " 编辑缓存...", 2, 100);
                     List<Candidate> cands = ScanFormat(mem, width, height, fmt, false, relaxed, progress, cancelled);
                     if (cancelled()) { ScanResult cr = new ScanResult(); cr.Summary = "扫描已取消。"; return cr; }
+                    diag.AppendLine("布局 " + fmt.Name + ": 快速筛选命中 " + cands.Count.ToString() + " 个候选地址");
                     if (cands.Count == 0) continue;
                     ScanResult r = new ScanResult();
                     r.Candidates = cands;
@@ -80,6 +84,14 @@ namespace PixCakeMemExport
                     // high-detail image may only enter the relaxed candidate set. Use the
                     // screen only in that fallback where all genuine candidates are present.
                     GroupAndClassify(r, width, height, relaxed ? screenRef : null, originalRef, originalThreshold, progress);
+                    diag.AppendLine("  分组 " + r.Groups.Count.ToString() + "，OriginalMatched=" + r.OriginalMatched.ToString() + "，AutoSucceeded=" + r.AutoSucceeded.ToString() + "，原图误差=" + (r.OriginalScore < double.MaxValue ? (r.OriginalScore * 100.0 / 255.0).ToString("F2", CultureInfo.InvariantCulture) + "%" : "无"));
+                    int diagPrinted = 0;
+                    foreach (ImageGroup dg in r.Groups)
+                    {
+                        if (diagPrinted++ >= 20) { diag.AppendLine("  ... 其余分组略"); break; }
+                        string dgErr = dg.OriginalError < double.MaxValue ? (dg.OriginalError * 100.0 / 255.0).ToString("F2", CultureInfo.InvariantCulture) + "%" : "无";
+                        diag.AppendLine("  " + dg.Role + " | " + dg.AddressText + " | " + dg.FormatText + " | 原图误差 " + dgErr + " | 副本 " + dg.Members.Count.ToString() + " | " + dg.Note);
+                    }
                     bool hasReference = originalRef != null || screenRef != null;
                     bool trusted = !hasReference || r.OriginalMatched || r.ScreenMatched;
                     if (r.AutoSucceeded && trusted)
@@ -96,6 +108,7 @@ namespace PixCakeMemExport
                         progress("分析完成。", 100, 100);
                         if (fallback != null) ReleaseCandidateData(fallback);
                         if (originalOnlyFallback != null && originalOnlyFallback != r) ReleaseCandidateData(originalOnlyFallback);
+                        r.Diagnostics = diag.ToString();
                         return r;
                     }
                     if (r.AutoSucceeded && !trusted)
@@ -122,12 +135,14 @@ namespace PixCakeMemExport
             {
                 originalOnlyFallback.Summary += "（RGB24、RGBA32、BGRA32、RGBX32、BGRX32、ARGB32 布局中只确认到未编辑原图，未找到当前编辑版本）";
                 if (fallback != null) ReleaseCandidateData(fallback);
+                originalOnlyFallback.Diagnostics = diag.ToString();
                 progress("分析完成。", 100, 100);
                 return originalOnlyFallback;
             }
             if (fallback != null)
             {
                 fallback.Summary += "（当前版本各 RGB 像素布局未自动匹配）";
+                fallback.Diagnostics = diag.ToString();
                 progress("分析完成。", 100, 100);
                 return fallback;
             }

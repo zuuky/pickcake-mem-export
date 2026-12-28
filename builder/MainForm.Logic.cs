@@ -4,6 +4,7 @@ using System.Diagnostics;
 using System.Drawing;
 using System.Globalization;
 using System.IO;
+using System.Text;
 using System.Threading;
 using System.Windows.Forms;
 
@@ -408,6 +409,99 @@ namespace PixCakeMemExport
                 lblPreviewInfo.Text = "未找到候选图像";
                 SetPicture(null);
             }
+            // When no edited version could be confirmed, collect one self-contained
+            // diagnostic report from this computer and print/save it automatically.
+            if (r.Original == null)
+            {
+                try { CollectAndWriteDiagnostics(r); }
+                catch (Exception ex) { Log("诊断信息收集失败：" + ex.Message); }
+            }
+        }
+
+        private static void AppendCacheDiagnostics(StringBuilder sb, string originalPath)
+        {
+            string baseName = Path.GetFileNameWithoutExtension(originalPath);
+            string root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "PixCake-qt_pro");
+            sb.AppendLine("---- PixCake 缓存元数据（仅诊断，不参与扫描） ----");
+            if (!Directory.Exists(root)) { sb.AppendLine("未找到目录: " + root); return; }
+            int matched = 0, scanned = 0;
+            try
+            {
+                string[] files = Directory.GetFiles(root, "info", SearchOption.AllDirectories);
+                foreach (string f in files)
+                {
+                    scanned++;
+                    try
+                    {
+                        string text = File.ReadAllText(f);
+                        if (text.IndexOf(baseName, StringComparison.OrdinalIgnoreCase) < 0) continue;
+                        matched++;
+                        sb.AppendLine("缓存 info: " + f);
+                        sb.AppendLine(text.Replace("\r\n", " ").Replace("\n", " ").Trim());
+                        string dir = Path.GetDirectoryName(f);
+                        foreach (string f2 in Directory.GetFiles(dir))
+                        {
+                            FileInfo fi = new FileInfo(f2);
+                            sb.AppendLine("  文件: " + fi.Name + " | " + fi.Length.ToString() + " 字节 | " + fi.LastWriteTime.ToString("yyyy-MM-dd HH:mm:ss"));
+                        }
+                    }
+                    catch { }
+                }
+            }
+            catch (Exception ex) { sb.AppendLine("扫描缓存目录失败: " + ex.Message); }
+            sb.AppendLine("缓存 info 搜索: 找到 " + matched.ToString() + " 个匹配（共扫描 " + scanned.ToString() + " 个 info）");
+        }
+
+        private void CollectAndWriteDiagnostics(ScanResult r)
+        {
+            StringBuilder sb = new StringBuilder();
+            sb.AppendLine("===== PixCakeMemExport 自动诊断报告 =====");
+            sb.AppendLine("时间: " + DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss"));
+            sb.AppendLine("程序版本: " + typeof(MainForm).Assembly.GetName().Version.ToString());
+            sb.AppendLine("程序目录: " + AppDomain.CurrentDomain.BaseDirectory);
+            sb.AppendLine("系统: " + Environment.OSVersion.VersionString + " | 64位OS: " + Environment.Is64BitOperatingSystem.ToString() + " | 64位进程: " + Environment.Is64BitProcess.ToString() + " | CPU数: " + Environment.ProcessorCount.ToString());
+            if (originalRef != null)
+            {
+                sb.AppendLine("原图路径: " + originalRef.FilePath);
+                sb.AppendLine("原图尺寸: " + originalRef.Width.ToString() + "×" + originalRef.Height.ToString());
+                try { FileInfo ofi = new FileInfo(originalRef.FilePath); sb.AppendLine("原图文件大小: " + ofi.Length.ToString() + " 字节"); } catch { }
+            }
+            else sb.AppendLine("原图: (无)");
+            sb.AppendLine("扫描目标: " + (meta != null ? meta.Width.ToString() + "×" + meta.Height.ToString() : "(未知)") + " | 阈值: " + txtOriginalThreshold.Text.Trim() + "%");
+            sb.AppendLine("扫描摘要: " + r.Summary);
+            sb.AppendLine("原始诊断: " + (r.Original == null ? "未找到编辑版" : "存在编辑版") + " | OriginalMatched=" + r.OriginalMatched.ToString() + " | AutoSucceeded=" + r.AutoSucceeded.ToString());
+            if (!string.IsNullOrEmpty(r.Diagnostics)) sb.AppendLine(r.Diagnostics.TrimEnd());
+            sb.AppendLine("---- 该进程信息 ----");
+            try
+            {
+                using (Process p = Process.GetProcessById(connectedPid))
+                {
+                    sb.AppendLine("进程: " + p.ProcessName + " | PID: " + p.Id.ToString() + " | 启动: " + p.StartTime.ToString("yyyy-MM-dd HH:mm:ss") + " | WorkingSet: " + p.WorkingSet64.ToString() + " 字节 | 线程: " + p.Threads.Count.ToString());
+                    try
+                    {
+                        string ppath = p.MainModule.FileName;
+                        FileVersionInfo vi = FileVersionInfo.GetVersionInfo(ppath);
+                        sb.AppendLine("PixCake 路径: " + ppath);
+                        sb.AppendLine("PixCake 版本: FileVersion=" + vi.FileVersion + " | ProductVersion=" + vi.ProductVersion + " | FileDescription=" + vi.FileDescription);
+                    }
+                    catch (Exception ex) { sb.AppendLine("读取 PixCake 版本失败: " + ex.Message); }
+                }
+            }
+            catch (Exception ex) { sb.AppendLine("读取进程信息失败: " + ex.Message); }
+            try { if (originalRef != null) AppendCacheDiagnostics(sb, originalRef.FilePath); } catch (Exception ex) { sb.AppendLine("读取缓存元数据失败: " + ex.Message); }
+            string diagPath = "";
+            try
+            {
+                string outDir = (txtOutDir.Text ?? "").Trim();
+                if (string.IsNullOrEmpty(outDir)) outDir = Path.Combine(exeDir, "导出结果");
+                Directory.CreateDirectory(outDir);
+                diagPath = Path.Combine(outDir, "pixcake_export_diagnostics.log");
+                File.WriteAllText(diagPath, sb.ToString(), new UTF8Encoding(false));
+            }
+            catch (Exception ex) { sb.AppendLine("写诊断文件失败: " + ex.Message); }
+            Log("===== 未找到已编辑版本，以下为自动收集的诊断信息 =====");
+            foreach (string line in sb.ToString().Split(new string[] { "\r\n", "\n" }, StringSplitOptions.None)) Log("[诊断] " + line);
+            if (!string.IsNullOrEmpty(diagPath)) Log("诊断日志已保存：" + diagPath);
         }
 
         private static bool IsRelatedGroup(ImageGroup g)

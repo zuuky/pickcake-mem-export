@@ -11,8 +11,8 @@ using System.Windows.Forms;
 [assembly: AssemblyTitle("PixCake 内存图片导出器")]
 [assembly: AssemblyDescription("从 PixCake 进程内存缓存中提取已编辑图片，支持自动识别和手动参数")]
 [assembly: AssemblyProduct("PixCakeMemExport")]
-[assembly: AssemblyVersion("2.11.0.0")]
-[assembly: AssemblyFileVersion("2.11.0.0")]
+[assembly: AssemblyVersion("2.11.1.0")]
+[assembly: AssemblyFileVersion("2.11.1.0")]
 
 namespace PixCakeMemExport
 {
