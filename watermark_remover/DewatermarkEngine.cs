@@ -149,7 +149,7 @@ namespace PixCakeMemExport
         private static bool RunCore(string input, string original, string output, double threshold, int pid,
             Action<string> L, Action<int, string> progress, Func<bool> cancelled, bool markOnly)
         {
-            L("===== PixCake 预览水印去除 v1.2.1 =====");
+            L("===== PixCake 预览水印去除 v1.2.2 =====");
             L("时间: " + DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss"));
             L("输入带水印图片: " + (string.IsNullOrEmpty(input) ? "(空)" : Path.GetFullPath(input)));
             if (string.IsNullOrEmpty(input) || !File.Exists(input)) { L("失败：输入图片不存在。"); return false; }

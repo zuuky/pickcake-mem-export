@@ -1,4 +1,4 @@
-# PixCakeDewatermark.exe 使用说明（v1.2.1）
+# PixCakeDewatermark.exe 使用说明（v1.2.2）
 
 专门去除 PixCake 10.0.5.x 预览水印的独立程序（图形界面 + 命令行）。**v1.2 起 2000×3000 的导出图不再需要原图、不再需要 PixCake 运行、也不再依赖带水印原图 D。**
 
@@ -19,7 +19,7 @@
 2. 点“上传带水印图片”，选择主程序导出的 2000×3000 PNG。
 3. “原图”一栏可以留空；直接确认输出位置（默认是输入图片同目录的 `_已去水印.png`）。
 4. 点击“开始去除水印”。界面会打印：输入尺寸、去水印方式、模板是否加载、估计处理了多少个水印像素、输出路径和像素 SHA-256。
-   - **只想看水印在哪里：** 勾选界面上的“只标记水印位置（红框）”，再点“开始去除水印”。程序会输出一张在每处水印图标外画红框的 PNG，照片其它像素不变。当前 2000×3000 模板共标出 38 处；日志会写“红框标记：共标出 38 处水印图标；没有修改图片其它像素”。
+   - **只想看水印在哪里：** 勾选界面上的“只标记水印位置（红框）”，再点“开始去除水印”。程序会输出一张在每处水印图标外画红框的 PNG，照片其它像素不变。当前 2000×3000 模板共标出 39 处；日志会写“红框标记：共标出 39 处水印图标；没有修改图片其它像素”。
 5. 完整日志优先写输出目录 `pixcake_dewatermark.log`；若被权限拒绝会自动换可写位置（带时间戳日志名、`%LOCALAPPDATA%\PixCakeMemExport\pixcake_dewatermark.log`、临时目录、程序目录），不会因写日志失败中止。
 
 ### 2. 老照片 A/D 精确反算（非 2000×3000）
@@ -53,9 +53,10 @@ PixCakeDewatermark.exe --input "带水印图.png" --original "原图.jpg" --out 
 
 ## 文件与构建
 
-- 版本：v1.2.1.0
-- 文件：`PixCakeDewatermark.exe`（89,088 字节）
-- SHA-256：`9468F16FC7B5026DE177B7FB13345B39EFE52CD7A764D610670AF9B5A5D174F3`
+- 版本：v1.2.2.0
+- 文件：`PixCakeDewatermark.exe`（88,576 字节）
+- SHA-256：`3C7F413B9B8C3A7E810263F53CA2CB7CB8BF668CB642258FE6FB1EEA68D1B050`
 - 新增源码：`watermark_remover\GenericWatermarkRemover.cs`；内置资源：`watermark_templates\generic_dark_watermark_mask_2000x3000.png`（只包含水印位置黑白模板）。
 - v1.2.1：新增“只标记水印位置（红框）”复选框和 `--mark-only` 参数；只输出红框预览图，不修改照片像素。
+- v1.2.2：修正 mask 来源（正差值→绝对差值），补上漏标的 1 个图标及框不全的部分；现在共 39 个红框，去除模式同样覆盖漏掉的水印。
 - 构建：`powershell -ExecutionPolicy Bypass -File .\watermark_remover\build.ps1`
