@@ -79,6 +79,19 @@ namespace PixCakeMemExport
                     if (cands.Count == 0) continue;
                     ScanResult r = new ScanResult();
                     r.Candidates = cands;
+                    if (originalRef != null && cands.Count > 0)
+                    {
+                        List<KeyValuePair<double, Candidate>> rawScores = new List<KeyValuePair<double, Candidate>>();
+                        foreach (Candidate rc in cands)
+                            rawScores.Add(new KeyValuePair<double, Candidate>(originalRef.MatchScore(SamplePhotoSignature(rc.Rgb, width, height)), rc));
+                        rawScores.Sort(delegate(KeyValuePair<double, Candidate> a, KeyValuePair<double, Candidate> b) { return a.Key.CompareTo(b.Key); });
+                        diag.AppendLine("  快速命中候选中原图误差最小的前 " + Math.Min(15, rawScores.Count).ToString() + "/" + rawScores.Count.ToString() + " 个（含最终未入组）:");
+                        for (int ri = 0; ri < rawScores.Count && ri < 15; ri++)
+                        {
+                            Candidate rc = rawScores[ri].Value;
+                            diag.AppendLine("    " + rc.AddressHex + " | 原图误差 " + (rawScores[ri].Key * 100.0 / 255.0).ToString("F2", CultureInfo.InvariantCulture) + "% | SeamMax=" + rc.SeamMaxColumn.ToString("F1", CultureInfo.InvariantCulture) + " Prom=" + rc.SeamProminence.ToString("F1", CultureInfo.InvariantCulture) + " Grad=" + rc.SeamAvgGradient.ToString("F2", CultureInfo.InvariantCulture));
+                        }
+                    }
                     progress("正在分析 " + fmt.Name + " 候选...", 94, 100);
                     // The strict pass uses the long-standing statistical selector; the actual
                     // high-detail image may only enter the relaxed candidate set. Use the
@@ -235,6 +248,9 @@ namespace PixCakeMemExport
                     c.Rgb = rgb;
                     c.Hash = ImageMath.Sha256Hex(rgb);
                     c.FromManual = false;
+                    c.SeamMaxColumn = st.MaxColumn;
+                    c.SeamProminence = st.Prominence;
+                    c.SeamAvgGradient = st.AvgGradient;
                     found.Add(c);
                 }
                 if (checkedCount % 24 == 0 || checkedCount == total)

@@ -33,6 +33,9 @@ namespace PixCakeMemExport
         public string Hash;
         public bool FromManual;
         public bool Dewatermarked;
+        public double SeamMaxColumn;
+        public double SeamProminence;
+        public double SeamAvgGradient;
         public ImageGroup Group;
 
         public string AddressHex { get { return "0x" + Address.ToString("X"); } }
