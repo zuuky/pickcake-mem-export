@@ -11,8 +11,8 @@ using System.Windows.Forms;
 [assembly: AssemblyTitle("PixCake 内存图片导出器")]
 [assembly: AssemblyDescription("从 PixCake 进程内存缓存中提取已编辑图片，支持自动识别和手动参数")]
 [assembly: AssemblyProduct("PixCakeMemExport")]
-[assembly: AssemblyVersion("2.11.2.0")]
-[assembly: AssemblyFileVersion("2.11.2.0")]
+[assembly: AssemblyVersion("2.12.0.0")]
+[assembly: AssemblyFileVersion("2.12.0.0")]
 
 namespace PixCakeMemExport
 {
@@ -72,7 +72,7 @@ namespace PixCakeMemExport
                     logLine("PixCakeMemExport.exe 无界面模式（可选）：");
                     logLine("  --auto --original PATH [--original-threshold N] [--pid N] [--out DIR] [--name PREFIX] [--no-jpg] [--no-before] [--no-report] [--overwrite] [--log FILE]");
                     logLine("    --original PATH  必填：当前图片的原图文件；程序由此推算扫描尺寸，不读取缓存元数据");
-                    logLine("    --original-threshold N  匹配阈值百分比，默认 10；匹配误差 < N% 的候选才纳入同源家族");
+                    logLine("    --original-threshold N  匹配阈值百分比，默认 15；匹配误差 < N% 的候选才纳入同源家族");
                     logLine("不带参数启动则打开图形界面。");
                     exit = 0;
                 }
@@ -85,9 +85,9 @@ namespace PixCakeMemExport
                     PreviewMeta meta = null;
                     OriginalReference originalRef = null;
                     double originalThreshold = 10.0;
-                    string ot = GetArg(args, "--original-threshold", "10");
+                    string ot = GetArg(args, "--original-threshold", "15");
                     if (!double.TryParse(ot, NumberStyles.Float, CultureInfo.InvariantCulture, out originalThreshold) || originalThreshold < 0.1 || originalThreshold > 100)
-                        throw new Exception("--original-threshold 必须是 0.1 到 100 之间的百分比数字（默认 10）。");
+                        throw new Exception("--original-threshold 必须是 0.1 到 100 之间的百分比数字（默认 15）。");
                     string originalPath = GetArg(args, "--original", "");
                     if (!string.IsNullOrEmpty(originalPath))
                     {

@@ -72,7 +72,7 @@ namespace PixCakeMemExport
             title.ForeColor = Color.White;
             header.Controls.Add(title);
             Label ver = new Label();
-            ver.Text = "v2.11.2";
+            ver.Text = "v2.12";
             ver.AutoSize = true;
             ver.Location = new Point(1215, 15);
             ver.Anchor = AnchorStyles.Top | AnchorStyles.Right;
@@ -171,7 +171,7 @@ namespace PixCakeMemExport
             g2.Controls.Add(lblMeta);
             g2.Controls.Add(MakeLabel("阈值(%)", 12, 93, 58));
             txtOriginalThreshold = MakeText(70, 91, 52);
-            txtOriginalThreshold.Text = "10";
+            txtOriginalThreshold.Text = "15";
             txtOriginalThreshold.TextAlign = HorizontalAlignment.Center;
             txtOriginalThreshold.MaxLength = 6;
             g2.Controls.Add(txtOriginalThreshold);

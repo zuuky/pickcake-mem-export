@@ -8,8 +8,8 @@ using System.Runtime.InteropServices;
 
 [assembly: System.Reflection.AssemblyTitle("PixCake Preview Watermark Remover")]
 [assembly: System.Reflection.AssemblyDescription("Removes the tiled preview watermark from exported PixCake 10.0.5.x images using the clean and watermarked original references in PixCake memory.")]
-[assembly: System.Reflection.AssemblyVersion("1.0.3.0")]
-[assembly: System.Reflection.AssemblyFileVersion("1.0.3.0")]
+[assembly: System.Reflection.AssemblyVersion("1.0.4.0")]
+[assembly: System.Reflection.AssemblyFileVersion("1.0.4.0")]
 
 namespace PixCakeMemExport
 {
@@ -85,7 +85,7 @@ namespace PixCakeMemExport
                 "              无水印原图与带水印原图两个参照，再用它们精确反算输入图的水印像素。\n" +
                 "  --out       输出的无水印 PNG 路径。\n" +
                 "  --pid N     可选：指定 pixcake.exe 的进程号；默认选内存占用最大的实例。\n" +
-                "  --threshold N  可选：原图匹配阈值百分比，默认 10。\n\n" +
+                "  --threshold N  可选：原图匹配阈值百分比，默认 15。\n\n" +
                 "要求：PixCake 仍在运行，当前图片的原图/带水印原图参照还在内存中；\n" +
                 "      输入图片尺寸必须与当前内存中的原图一致。只支持 PixCake 10.0.5.x。";
         }
@@ -101,7 +101,7 @@ namespace PixCakeMemExport
             if (string.IsNullOrEmpty(input) || string.IsNullOrEmpty(original) || string.IsNullOrEmpty(output))
             { Console.Error.WriteLine("缺少参数。\n\n" + Usage()); return 1; }
             double threshold = 10.0;
-            string ts = GetArg(args, "--threshold", "10");
+            string ts = GetArg(args, "--threshold", "15");
             if (!double.TryParse(ts, NumberStyles.Float, CultureInfo.InvariantCulture, out threshold) || threshold < 0.1 || threshold > 100.0)
             { Console.Error.WriteLine("--threshold 必须是 0.1 到 100 的百分比。"); return 1; }
             int pid = 0; int.TryParse(GetArg(args, "--pid", "0"), out pid);

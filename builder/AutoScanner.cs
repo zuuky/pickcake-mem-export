@@ -52,14 +52,12 @@ namespace PixCakeMemExport
             // If that layout only contains the unedited original, also check the
             // 32-bit layouts used by some versions/tools of the same 10.0.5 series.
             string[] formatNames = new string[] { "RGB24", "RGBA32", "BGRA32", "RGBX32", "BGRX32", "ARGB32" };
-            // Pass 0 uses the strict seam limits tuned for low-detail studio photos.
-            // Pass 1 retries with limits that also admit detailed night/city photos.
-            // A genuine buffer is still required to form the dominant photo cluster.
-            // When a screen reference is available, start directly with the relaxed
-            // candidate set. It is a superset that contains the real detailed photo;
-            // screenshot matching then identifies the displayed cluster, instead of a
-            // strict-pass leftover being mistaken for the current image.
-            int firstPass = (screenRef != null || originalRef != null) ? 1 : 0;
+            // Pass 0 uses the strict seam limits. On the second computer the relaxed
+            // filter let shifted windows with very large seam errors through; those then
+            // outranked the real edited preview purely by having a larger original error.
+            // Use strict first, always. Only if strict finds no photo cache at all do we
+            // retry relaxed for detailed night/city photos.
+            int firstPass = 0;
             for (int pass = firstPass; pass < 2; pass++)
             {
                 bool relaxed = pass == 1;
@@ -143,6 +141,9 @@ namespace PixCakeMemExport
                     }
                     else ReleaseCandidateData(r);
                 }
+                // Strict pass already confirmed the original. Do not run the relaxed pass:
+                // it is only a fallback for images the strict seam filter could not find.
+                if (originalOnlyFallback != null) break;
             }
             if (originalOnlyFallback != null)
             {

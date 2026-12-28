@@ -306,7 +306,7 @@ namespace PixCakeMemExport
             double originalThreshold;
             if (!double.TryParse(txtOriginalThreshold.Text.Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out originalThreshold) || originalThreshold < 0.1 || originalThreshold > 100)
             {
-                MessageBox.Show(this, "匹配阈值请输入 0.1 到 100 之间的百分比（默认 10%）。数值越大，越容易把与原图差异较大的编辑版本纳入候选。", "匹配阈值无效", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                MessageBox.Show(this, "匹配阈值请输入 0.1 到 100 之间的百分比（默认 15%）。数值越大，越容易把与原图差异较大的编辑版本纳入候选。", "匹配阈值无效", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 return;
             }
             lblAutoResult.ForeColor = ink;
