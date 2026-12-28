@@ -1,4 +1,4 @@
-# PixCakeDewatermark.exe 使用说明（v1.0.2）
+# PixCakeDewatermark.exe 使用说明（v1.0.3）
 
 专门去除 PixCake 10.0.5.x 预览水印的独立命令行程序。它处理已经导出的带水印图片（例如主程序在旧版本/导错候选时留下的水印图）。
 
@@ -41,14 +41,14 @@ PixCakeDewatermark.exe --input "带水印的导出图.png" --original "原图.jp
 ## 本机验证（2026-12-28）
 
 - 输入：用户在 v2.10.0 下导出、仍带水印的 1080×1668 PNG。
-- 最新验证：PixCake 的带水印原图 D 内存地址被后续编辑覆盖后，独立程序改用已保存模板仍成功去水印；与主程序 v2.10.3 输出的像素 SHA-256 完全一致：
+- 最新验证：PixCake 的带水印原图 D 内存地址被后续编辑覆盖后，独立程序改用已保存模板仍成功去水印；与主程序 v2.11 输出的像素 SHA-256 完全一致：
   `bb20fd72b8627135888ac4db57f64311f4827d9539d4cd9a48dda2b3c2d4641a`。
 - 2× 放大检查原水印位置：修复前可见菱形图标，修复后该区域干净。
 
 ## 文件与构建
 
-- 版本：v1.0.2.0
-- 文件：`PixCakeDewatermark.exe`（44,032 字节）
-- SHA-256：`DF59D0654359914AAD076EE981572C9DEC1BFD128B15639D5F9BA64692DE55AF`
+- 版本：v1.0.3.0
+- 文件：`PixCakeDewatermark.exe`（44,544 字节）
+- SHA-256：`2D6E12B0E52323B6C220D913D7A9E5EB33C41F48E6301E51CD316DF759C8A96B`
 - 源码：`watermark_remover\DewatermarkProgram.cs`，复用 `builder` 中只读扫描与还原核心。
 - 构建：`powershell -ExecutionPolicy Bypass -File .\watermark_remover\build.ps1`

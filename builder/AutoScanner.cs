@@ -44,8 +44,11 @@ namespace PixCakeMemExport
             double originalThreshold = originalThresholdPercent * 255.0 / 100.0;
             progress("正在枚举可读内存区域...", 1, 100);
             ScanResult fallback = null;
-            // Current supported PixCake (10.0.5.x) stores its preview cache as RGB24 only.
-            string[] formatNames = new string[] { "RGB24" };
+            ScanResult originalOnlyFallback = null;
+            // Current supported PixCake (10.0.5.x) normally stores previews as RGB24.
+            // If that layout only contains the unedited original, also check the
+            // 32-bit layouts used by some versions/tools of the same 10.0.5 series.
+            string[] formatNames = new string[] { "RGB24", "RGBA32", "BGRA32", "RGBX32", "BGRX32", "ARGB32" };
             // Pass 0 uses the strict seam limits tuned for low-detail studio photos.
             // Pass 1 retries with limits that also admit detailed night/city photos.
             // A genuine buffer is still required to form the dominant photo cluster.
@@ -81,8 +84,18 @@ namespace PixCakeMemExport
                     bool trusted = !hasReference || r.OriginalMatched || r.ScreenMatched;
                     if (r.AutoSucceeded && trusted)
                     {
+                        // A trusted result with no edited candidate only confirms the original
+                        // cache. Keep it, but inspect the other pixel layouts before giving up.
+                        if (originalRef != null && r.Original == null && fi < formatNames.Length - 1)
+                        {
+                            if (originalOnlyFallback == null) originalOnlyFallback = r;
+                            else ReleaseCandidateData(r);
+                            progress("已找到原图；当前布局未发现可确认的编辑版本，继续检查其它像素布局...", 96, 100);
+                            continue;
+                        }
                         progress("分析完成。", 100, 100);
                         if (fallback != null) ReleaseCandidateData(fallback);
+                        if (originalOnlyFallback != null && originalOnlyFallback != r) ReleaseCandidateData(originalOnlyFallback);
                         return r;
                     }
                     if (r.AutoSucceeded && !trusted)
@@ -105,9 +118,16 @@ namespace PixCakeMemExport
                     else ReleaseCandidateData(r);
                 }
             }
+            if (originalOnlyFallback != null)
+            {
+                originalOnlyFallback.Summary += "（RGB24、RGBA32、BGRA32、RGBX32、BGRX32、ARGB32 布局中只确认到未编辑原图，未找到当前编辑版本）";
+                if (fallback != null) ReleaseCandidateData(fallback);
+                progress("分析完成。", 100, 100);
+                return originalOnlyFallback;
+            }
             if (fallback != null)
             {
-                fallback.Summary += "（当前版本 RGB24 布局未自动匹配）";
+                fallback.Summary += "（当前版本各 RGB 像素布局未自动匹配）";
                 progress("分析完成。", 100, 100);
                 return fallback;
             }
