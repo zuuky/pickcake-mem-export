@@ -539,6 +539,44 @@ namespace PixCakeMemExport
             int n = groups.Count;
             float[][] sigs = new float[n][];
             for (int i = 0; i < n; i++) sigs[i] = SamplePhotoSignature(groups[i].Rep.Rgb, width, height);
+            if (originalRef != null)
+            {
+                // With an uploaded original there is no need for the old similarity
+                // clustering, brightness/contrast gates or dominant-cluster weighting.
+                // Keep EVERY individually hash-grouped buffer confirmed by the original
+                // (score < the user-set threshold). Seam quality was already checked.
+                bool[] keep = new bool[n];
+                double best = double.MaxValue;
+                int keptCount = 0;
+                for (int i = 0; i < n; i++)
+                {
+                    if (groups[i].Members.Count == 0) continue;
+                    double score = originalRef.MatchScore(sigs[i]);
+                    if (score < best) best = score;
+                    if (score < originalThreshold) { keep[i] = true; keptCount++; }
+                }
+                res.OriginalScore = best;
+                if (keptCount == 0) return false;
+                res.OriginalMatched = true;
+                List<ImageGroup> originalKept = new List<ImageGroup>();
+                List<Candidate> originalKeptCandidates = new List<Candidate>();
+                for (int i = 0; i < n; i++)
+                {
+                    if (keep[i])
+                    {
+                        originalKept.Add(groups[i]);
+                        originalKeptCandidates.AddRange(groups[i].Members);
+                    }
+                    else
+                    {
+                        foreach (Candidate c in groups[i].Members) { c.Rgb = null; c.Group = null; }
+                    }
+                }
+                originalKept.Sort(delegate(ImageGroup a, ImageGroup b) { return a.Rep.Address.CompareTo(b.Rep.Address); });
+                res.Groups = originalKept;
+                res.Candidates = originalKeptCandidates;
+                return true;
+            }
             int[] parent = new int[n];
             for (int i = 0; i < n; i++) parent[i] = i;
             for (int i = 0; i < n; i++)
