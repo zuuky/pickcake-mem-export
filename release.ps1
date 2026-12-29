@@ -72,7 +72,7 @@ Replace-Version "README.md" ('- API（源码保留；当前 `build.ps1` 不生�
 
 $leftovers = @()
 foreach ($rel in @("src", "tests")) {
-    Get-ChildItem -LiteralPath (Join-Path $root $rel) -Recurse -File | Where-Object { $_.Extension -in @('.cs', '.py', '.ps1', '.manifest') } | ForEach-Object {
+    Get-ChildItem -LiteralPath (Join-Path $root $rel) -Recurse -File | Where-Object { $_.Extension -in @('.cs', '.py', '.ps1', '.manifest') -and $_.FullName -notmatch '[\\/](bin|out|obj)[\\/]' } | ForEach-Object {
         $content = Read-Utf8 $_.FullName
         if ($content.Contains($oldFull) -or $content.Contains($oldShort)) { $leftovers += $_.FullName.Substring($root.Length + 1) }
     }

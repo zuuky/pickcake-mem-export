@@ -6,7 +6,12 @@ if (-not (Test-Path -LiteralPath $csc)) { throw "Missing .NET Framework 4.x x64 
 $bin = Join-Path $tests "bin"
 New-Item -ItemType Directory -Path $bin -Force | Out-Null
 $out = Join-Path $bin "PixCakeMemExport.Api.exe"
-$manifest = Join-Path $root "src\app.manifest"
+$manifest = Join-Path $bin "api.manifest"
+$uiManifest = Join-Path $root "src\app.manifest"
+$uiManifestText = [IO.File]::ReadAllText($uiManifest, [Text.Encoding]::UTF8)
+if ($uiManifestText -notmatch 'level="requireAdministrator"') { throw "UI manifest no longer requests administrator; update the test API manifest derivation." }
+$apiManifestText = $uiManifestText.Replace('level="requireAdministrator"', 'level="asInvoker"')
+[IO.File]::WriteAllText($manifest, $apiManifestText, (New-Object Text.UTF8Encoding($false)))
 $alpha = Join-Path $root "watermark_templates\generic_watermark_alpha_3000x4500.png"
 $allSources = @(Get-ChildItem -LiteralPath (Join-Path $root "src") -Filter "*.cs" -File | Sort-Object Name | ForEach-Object { $_.FullName })
 $uiFile = Join-Path $root "src\UserInterface.cs"
