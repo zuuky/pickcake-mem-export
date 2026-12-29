@@ -1,6 +1,7 @@
 _test*/
 _diag*
 导出结果/
+watermark_templates.bak/
 tests/bin/
 tests/out/
 tests/__pycache__/

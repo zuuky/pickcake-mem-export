@@ -5,7 +5,9 @@ if (-not (Test-Path -LiteralPath $csc)) { throw "Missing .NET Framework 4.x x64 
 $manifest = Join-Path $root "src\app.manifest"
 $alpha = Join-Path $root "watermark_templates\generic_watermark_alpha_3000x4500.png"
 if (-not (Test-Path -LiteralPath $alpha)) { throw "Missing universal alpha template: $alpha" }
-$resources = @("$alpha,PixCakeMemExport.watermark_alpha_3000x4500.png")
+$gridAlpha = Join-Path $root "watermark_templates\generic_watermark_alpha_grid_3000x4500.png"
+if (-not (Test-Path -LiteralPath $gridAlpha)) { throw "Missing warm grid alpha template: $gridAlpha" }
+$resources = @("$alpha,PixCakeMemExport.watermark_alpha_3000x4500.png", "$gridAlpha,PixCakeMemExport.watermark_alpha_grid_3000x4500.png")
 $allSources = @(Get-ChildItem -LiteralPath (Join-Path $root "src") -Filter "*.cs" -File | Sort-Object Name | ForEach-Object { $_.FullName })
 $apiProgram = Join-Path $root "src\Program.cs"
 $apiServer = Join-Path $root "src\ApiServer.cs"

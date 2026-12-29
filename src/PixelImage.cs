@@ -299,6 +299,41 @@ namespace PixCakeMemExport
                 return LoadRgb24FromBitmap(loaded, out width, out height);
         }
 
+        public static byte[] LoadRgb24Oriented(string path, out int width, out int height)
+        {
+            using (Bitmap loaded = new Bitmap(path))
+            {
+                int orientation = 1;
+                try
+                {
+                    foreach (PropertyItem item in loaded.PropertyItems)
+                    {
+                        if (item.Id == 0x0112 && item.Value != null && item.Value.Length >= 2)
+                        {
+                            orientation = BitConverter.ToUInt16(item.Value, 0);
+                            break;
+                        }
+                    }
+                }
+                catch { }
+                using (Bitmap oriented = new Bitmap(loaded.Width, loaded.Height, PixelFormat.Format24bppRgb))
+                {
+                    using (Graphics g = Graphics.FromImage(oriented))
+                        g.DrawImage(loaded, new Rectangle(0, 0, loaded.Width, loaded.Height));
+                    RotateFlipType flip = RotateFlipType.RotateNoneFlipNone;
+                    if (orientation == 2) flip = RotateFlipType.RotateNoneFlipX;
+                    else if (orientation == 3) flip = RotateFlipType.Rotate180FlipNone;
+                    else if (orientation == 4) flip = RotateFlipType.Rotate180FlipX;
+                    else if (orientation == 5) flip = RotateFlipType.Rotate90FlipX;
+                    else if (orientation == 6) flip = RotateFlipType.Rotate90FlipNone;
+                    else if (orientation == 7) flip = RotateFlipType.Rotate270FlipX;
+                    else if (orientation == 8) flip = RotateFlipType.Rotate270FlipNone;
+                    if (flip != RotateFlipType.RotateNoneFlipNone) oriented.RotateFlip(flip);
+                    return LoadRgb24FromBitmap(oriented, out width, out height);
+                }
+            }
+        }
+
         public static byte[] LoadRgb24(Stream stream, out int width, out int height)
         {
             using (Bitmap loaded = new Bitmap(stream))

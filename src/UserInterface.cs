@@ -1,28 +1,37 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Drawing.Imaging;
 using System.IO;
 using System.Reflection;
+using System.Security.Principal;
 using System.Text;
 using System.Windows.Forms;
 
 [assembly: AssemblyTitle("PixCakeMemExport")]
 [assembly: AssemblyDescription("PixCake memory image extraction UI")]
 [assembly: AssemblyProduct("PixCakeMemExport")]
-[assembly: AssemblyVersion("3.2.3.0")]
-[assembly: AssemblyFileVersion("3.2.3.0")]
+[assembly: AssemblyVersion("3.2.4.0")]
+[assembly: AssemblyFileVersion("3.2.4.0")]
 
 namespace PixCakeMemExport
 {
     internal static class UiProgram
     {
         [STAThread]
-        private static void Main()
+        private static void Main(string[] args)
         {
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
+            // The manifest is asInvoker so the program can always start as a normal
+            // user. By default we still try to relaunch elevated (the previous
+            // requireAdministrator manifest behavior). --no-elevate skips UAC; if UAC
+            // is cancelled we keep running at the current, lower integrity level.
+            if (!HasArgument(args, "--no-elevate") && !HasArgument(args, "--elevated-attempt")
+                && !IsAdministrator() && TryStartElevated(args))
+                return;
             try
             {
                 Application.Run(new MainForm());
@@ -31,6 +40,79 @@ namespace PixCakeMemExport
             {
                 MessageBox.Show("程序异常：" + error.Message, "PixCakeMemExport", MessageBoxButtons.OK, MessageBoxIcon.Error);
             }
+        }
+
+        internal static bool IsAdministrator()
+        {
+            try
+            {
+                using (WindowsIdentity identity = WindowsIdentity.GetCurrent())
+                    return new WindowsPrincipal(identity).IsInRole(WindowsBuiltInRole.Administrator);
+            }
+            catch { return false; }
+        }
+
+        private static bool HasArgument(string[] args, string expected)
+        {
+            if (args == null) return false;
+            foreach (string arg in args)
+                if (string.Equals(arg, expected, StringComparison.OrdinalIgnoreCase)) return true;
+            return false;
+        }
+
+        private static bool TryStartElevated(string[] args)
+        {
+            try
+            {
+                string childArgs = JoinArguments(args);
+                if (childArgs.Length > 0) childArgs += " ";
+                childArgs += "--elevated-attempt";
+                ProcessStartInfo start = new ProcessStartInfo();
+                start.FileName = Application.ExecutablePath;
+                start.Arguments = childArgs;
+                start.UseShellExecute = true;
+                start.Verb = "runas";
+                Process.Start(start);
+                return true;
+            }
+            catch { return false; }
+        }
+
+        private static string JoinArguments(string[] args)
+        {
+            if (args == null || args.Length == 0) return "";
+            StringBuilder builder = new StringBuilder();
+            foreach (string arg in args)
+            {
+                if (builder.Length > 0) builder.Append(' ');
+                builder.Append(QuoteArgument(arg));
+            }
+            return builder.ToString();
+        }
+
+        private static string QuoteArgument(string arg)
+        {
+            if (arg == null) arg = "";
+            if (arg.Length > 0 && arg.IndexOfAny(new char[] { ' ', '\t', '"' }) < 0) return arg;
+            StringBuilder builder = new StringBuilder();
+            builder.Append('"');
+            int backslashes = 0;
+            foreach (char c in arg)
+            {
+                if (c == '\\') { backslashes++; continue; }
+                if (c == '"')
+                {
+                    builder.Append('\\', backslashes * 2 + 1);
+                    builder.Append('"');
+                    backslashes = 0;
+                    continue;
+                }
+                if (backslashes > 0) { builder.Append('\\', backslashes); backslashes = 0; }
+                builder.Append(c);
+            }
+            if (backslashes > 0) builder.Append('\\', backslashes * 2);
+            builder.Append('"');
+            return builder.ToString();
         }
     }
 
@@ -46,6 +128,7 @@ namespace PixCakeMemExport
         private string lastLogSnapshotKey = "";
         private string lastLoggedArtifactSha = "";
         private bool bannerOverride;
+        private volatile bool standaloneBusy;
 
         private TextBox txtOriginal;
         private NumericUpDown numThreshold;
@@ -54,6 +137,7 @@ namespace PixCakeMemExport
         private Button btnStart;
         private Button btnStop;
         private Button btnScan;
+        private Button btnDewatermark;
         private Button btnSave;
         private Button btnLog;
         private PictureBox originalPreviewBox;
@@ -144,6 +228,8 @@ namespace PixCakeMemExport
             btnStop.Click += new EventHandler(StopClick);
             btnScan = MakeButton("内存扫描");
             btnScan.Click += new EventHandler(ScanOnceClick);
+            btnDewatermark = MakeButton("去水印");
+            btnDewatermark.Click += new EventHandler(DewatermarkClick);
             btnSave = MakeButton("保存 PNG...");
             btnSave.Click += new EventHandler(SaveClick);
             btnLog = MakeButton("导出日志");
@@ -151,6 +237,7 @@ namespace PixCakeMemExport
             actions.Controls.Add(btnStart);
             actions.Controls.Add(btnStop);
             actions.Controls.Add(btnScan);
+            actions.Controls.Add(btnDewatermark);
             actions.Controls.Add(btnSave);
             actions.Controls.Add(btnLog);
 
@@ -210,7 +297,7 @@ namespace PixCakeMemExport
             originalCaption.ForeColor = Color.FromArgb(38, 58, 84);
             originalCaption.Margin = new Padding(3, 4, 0, 5);
             Label resultCaption = new Label();
-            resultCaption.Text = "最新无水印编辑图（右侧）";
+            resultCaption.Text = "结果图（右侧）";
             resultCaption.AutoSize = true;
             resultCaption.Font = new Font(Font, FontStyle.Bold);
             resultCaption.ForeColor = Color.FromArgb(24, 92, 63);
@@ -276,6 +363,7 @@ namespace PixCakeMemExport
             FormClosing += new FormClosingEventHandler(MainFormClosing);
             UpdateControls();
             AppendLog("界面启动：版本 " + Application.ProductVersion + "，系统 " + Environment.OSVersion + "，CLR " + Environment.Version);
+            AppendLog("启动权限：" + (UiProgram.IsAdministrator() ? "管理员（High）" : "标准用户（非管理员）"));
         }
 
         private Label MakeLabel(string text)
@@ -533,6 +621,134 @@ namespace PixCakeMemExport
             }
         }
 
+        private void DewatermarkClick(object sender, EventArgs e)
+        {
+            string path = txtOriginal.Text.Trim();
+            if (path.Length == 0)
+            {
+                MessageBox.Show(this, "请先选择或拖入原图。", Text, MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
+            if (standaloneBusy) return;
+            if (session != null)
+            {
+                MessageBox.Show(this, "请先停止内存扫描或监控，再进行原图去水印。", Text, MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
+            if (!File.Exists(path))
+            {
+                MessageBox.Show(this, "找不到原图文件：" + path, Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
+            standaloneBusy = true;
+            manualScanMode = false;
+            ClearResultPreview();
+            lblState.ForeColor = SystemColors.ControlText;
+            lblState.Text = "正在对原图去水印...";
+            bannerOverride = false;
+            lblDetails.Text = "原图：" + path;
+            lblMessage.Text = "正在按内存扫描相同的水印样式与 tint 检测并去除水印...";
+            lblError.Text = "";
+            SetProgress(0, "0%");
+            AppendLog("开始原图去水印：" + path);
+            UpdateControls();
+            System.Threading.ThreadPool.QueueUserWorkItem(delegate { DewatermarkWorker(path); });
+        }
+
+        private void DewatermarkWorker(string path)
+        {
+            try
+            {
+                int width, height;
+                byte[] rgb = PixelMath.LoadRgb24Oriented(path, out width, out height);
+                bool removed;
+                string info;
+                byte[] result = UniversalWatermarkFallback.TryRemoveBlind(rgb, width, height, out removed, out info);
+                if (result == null || result.Length != width * height * 3)
+                    throw new InvalidOperationException(string.IsNullOrEmpty(info) ? "去水印未返回结果。" : info);
+                ImageArtifact artifact = new ImageArtifact();
+                artifact.Png = PixelMath.EncodePng(result, width, height);
+                artifact.Width = width; artifact.Height = height;
+                artifact.Sha256 = PixelMath.Sha256Hex(result);
+                artifact.Format = removed ? "blind" : "original";
+                artifact.Addresses = new string[0];
+                artifact.OriginalErrorPercent = 0.0;
+                artifact.WatermarkRemoved = removed;
+                artifact.WatermarkSource = removed ? "blind" : "none";
+                artifact.CapturedUtc = DateTime.UtcNow;
+                try { BeginInvoke(new Action(delegate { ShowStandaloneResult(artifact, removed, info); })); } catch { }
+            }
+            catch (Exception error)
+            {
+                try { BeginInvoke(new Action(delegate { FinishStandaloneError(error.Message); })); } catch { }
+            }
+        }
+
+        private void ShowStandaloneResult(ImageArtifact artifact, bool removed, string info)
+        {
+            if (IsDisposed || Disposing) return;
+            try
+            {
+                using (MemoryStream stream = new MemoryStream(artifact.Png))
+                using (Image decoded = Image.FromStream(stream))
+                {
+                    Image next = new Bitmap(decoded);
+                    Image old = resultPreviewBox.Image;
+                    resultPreviewBox.Image = next;
+                    if (old != null) old.Dispose();
+                }
+                lastArtifact = artifact;
+                lastShownSha = artifact.Sha256;
+                lastLoggedArtifactSha = artifact.Sha256;
+                lastLogSnapshotKey = "";
+                string shortSha = artifact.Sha256.Substring(0, Math.Min(16, artifact.Sha256.Length));
+                if (removed)
+                {
+                    lblState.Text = "原图去水印完成";
+                    lblState.ForeColor = SystemColors.ControlText;
+                    lblMessage.Text = info;
+                    lblDetails.Text = string.Format("原图去水印 {0}×{1} | 水印：已去除 | 方式：与内存扫描相同样式/tint | SHA-256：{2}...",
+                        artifact.Width, artifact.Height, shortSha);
+                }
+                else
+                {
+                    lblState.Text = "未检测到可去除的水印（结果图显示原图）";
+                    lblState.ForeColor = Color.DarkOrange;
+                    lblMessage.Text = info;
+                    lblDetails.Text = string.Format("原图 {0}×{1} | 未检测到受支持的水印 | SHA-256：{2}...",
+                        artifact.Width, artifact.Height, shortSha);
+                }
+                bannerOverride = false;
+                lblError.Text = "";
+                SetProgress(100, "100%");
+                AppendLog(string.Format("原图去水印{0}：{1}×{2} | SHA-256={3} | {4}", removed ? "完成" : "未检测到水印",
+                    artifact.Width, artifact.Height, artifact.Sha256, info));
+            }
+            catch (Exception error)
+            {
+                FinishStandaloneError("展示结果失败：" + error.Message);
+                return;
+            }
+            finally
+            {
+                standaloneBusy = false;
+                UpdateControls();
+            }
+        }
+
+        private void FinishStandaloneError(string message)
+        {
+            if (IsDisposed || Disposing) return;
+            standaloneBusy = false;
+            bannerOverride = false;
+            lblState.Text = "原图去水印失败";
+            lblState.ForeColor = Color.Firebrick;
+            lblMessage.Text = "";
+            lblError.ForeColor = Color.Firebrick;
+            lblError.Text = message;
+            AppendLog("原图去水印失败：" + message);
+            UpdateControls();
+        }
         private void StopClick(object sender, EventArgs e)
         {
             bool wasManual = manualScanMode;
@@ -704,6 +920,7 @@ namespace PixCakeMemExport
             if (source == "live") return "内存 A/D 实时反算";
             if (source == "cache") return "已缓存 D 参照";
             if (source == "template") return "任意尺寸通用模板";
+            if (source == "blind") return "原图盲去水印";
             return "内存本身干净";
         }
 
@@ -866,13 +1083,15 @@ namespace PixCakeMemExport
         {
             bool active = session != null;
             bool hasOriginal = txtOriginal.Text.Trim().Length > 0;
-            btnStart.Enabled = !active && hasOriginal;
+            bool busy = standaloneBusy;
+            btnStart.Enabled = !active && hasOriginal && !busy;
             btnStop.Enabled = active;
-            btnScan.Enabled = !active && hasOriginal;
+            btnScan.Enabled = !active && hasOriginal && !busy;
+            btnDewatermark.Enabled = !active && hasOriginal && !busy;
             btnLog.Enabled = true;
-            btnBrowse.Enabled = true;
-            numThreshold.Enabled = !active;
-            numInterval.Enabled = !active;
+            btnBrowse.Enabled = !active && !busy;
+            numThreshold.Enabled = !active && !busy;
+            numInterval.Enabled = !active && !busy;
             btnSave.Enabled = lastArtifact != null && resultPreviewBox.Image != null;
         }
 
@@ -881,8 +1100,8 @@ namespace PixCakeMemExport
             PictureBox box = sender as PictureBox;
             if (box == null || box.Image != null) return;
             string text = box == originalPreviewBox
-                ? "选择或拖入原图后，这里显示原图预览\n\n加载后请点击“内存扫描”或“开始监控”"
-                : "等待内存中的最新编辑图...\n\n获取并去除水印后，结果会显示在这里";
+                ? "选择或拖入原图后，这里显示原图预览\n\n加载后可点击“内存扫描”“去水印”或“开始监控”"
+                : "等待内存中的最新编辑图，或原图去水印结果...\n\n点击“去水印”可直接处理原图";
             TextRenderer.DrawText(e.Graphics, text, box.Font, box.ClientRectangle,
                 Color.Gainsboro, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.WordBreak);
         }

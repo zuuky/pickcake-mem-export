@@ -223,10 +223,61 @@ internal static class CoreTests
             try { if (Directory.Exists(tempDirectory)) Directory.Delete(tempDirectory, true); } catch { }
         }
 
+        // ---- standalone blind removal of the newer warm-white grid watermark ----
+        int gridW, gridH;
+        byte[] gridRgb = PixelMath.LoadRgb24(args[1], out gridW, out gridH);
+        Check(gridW == 3000 && gridH == 4500, "warm grid alpha template has expected size");
+        int blindW = 1023, blindH = 1522;
+        byte[] blindClean = new byte[blindW * blindH * 3];
+        byte[] blindMarked = new byte[blindW * blindH * 3];
+        double[] gridTint = new double[] { 243.38380432128906, 231.62486267089844, 215.93228149414062 };
+        double gridScale = blindW / 2000.0;
+        for (int yb = 0; yb < blindH; yb++)
+        {
+            for (int xb = 0; xb < blindW; xb++)
+            {
+                int pb = yb * blindW + xb, ob = pb * 3;
+                double alphaB = SampleAlpha(gridRgb, gridW, gridH, 1.5 * xb / gridScale, 1.5 * yb / gridScale) * (0.5 / 255.0);
+                double background = 104.0 + 20.0 * Math.Sin((xb + yb) * 0.009) + 11.0 * Math.Sin(xb * 0.023)
+                    + 9.0 * Math.Sin(yb * 0.037) + (((xb * 31 + yb * 17) % 9) - 4);
+                for (int cb = 0; cb < 3; cb++)
+                {
+                    byte baseByte = Clamp(background + cb * 6.0);
+                    blindClean[ob + cb] = baseByte;
+                    blindMarked[ob + cb] = Clamp((1.0 - alphaB) * baseByte + alphaB * gridTint[cb]);
+                }
+            }
+        }
+        bool blindRemoved;
+        string blindInfo;
+        byte[] blindResult = UniversalWatermarkFallback.TryRemoveBlind(blindMarked, blindW, blindH, out blindRemoved, out blindInfo);
+        Check(blindRemoved && blindResult != null && blindInfo.IndexOf("grid", StringComparison.Ordinal) >= 0,
+            "warm grid style is detected by blind removal (" + blindInfo + ")");
+        if (blindRemoved && blindResult != null)
+        {
+            double beforeSum = 0.0, afterSum = 0.0;
+            for (int ib = 0; ib < blindResult.Length; ib++)
+            {
+                beforeSum += Math.Abs(blindMarked[ib] - blindClean[ib]);
+                afterSum += Math.Abs(blindResult[ib] - blindClean[ib]);
+            }
+            double beforeMean = beforeSum / blindResult.Length, afterMean = afterSum / blindResult.Length;
+            Console.WriteLine("  blind grid result: mae " + beforeMean.ToString("F3") + " -> " + afterMean.ToString("F3"));
+            Check(afterMean < beforeMean * 0.60 && afterMean < 0.8,
+                "blind grid removal substantially reduces watermark error (mae " + beforeMean.ToString("F3") + " -> " + afterMean.ToString("F3") + ")");
+        }
+
         // ---- OS process snapshot fallback (used when Process.GetProcessesByName is empty) ----
         Process snapshotSelf = Process.GetCurrentProcess();
         int[] snapshotIds = MemorySession.GetProcessIdsFromSnapshot(snapshotSelf.ProcessName + ".exe");
         Check(Array.IndexOf(snapshotIds, snapshotSelf.Id) >= 0, "Toolhelp process snapshot finds the current process");
+        Check(Array.IndexOf(MemorySession.GetProcessIdsFromSnapshotMatching(snapshotSelf.ProcessName), snapshotSelf.Id) >= 0, "Toolhelp substring snapshot finds the current process");
+        Check(MemorySession.IsPixcakeProcessName("pixcake.exe")
+            && MemorySession.IsPixcakeProcessName("pickcake.exe")
+            && !MemorySession.IsPixcakeProcessName("PixCakeMemExport.exe")
+            && !MemorySession.IsPixcakeProcessName("PixCakeMemExport.Api.exe")
+            && !MemorySession.IsPixcakeProcessName("notepad.exe"),
+            "process matcher excludes this exporter and unrelated processes");
 
         // ---- whole-frame integrity (torn / compositor / readback junk) ----
         int fw = 640, fh = 480;

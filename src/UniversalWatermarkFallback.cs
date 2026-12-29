@@ -27,15 +27,100 @@ namespace PixCakeMemExport
         // a 0.011 correlation can still be a visible faint logo.
         private const double ResidualCorrelationThreshold = 0.01;
         private const string TemplateResource = "PixCakeMemExport.watermark_alpha_3000x4500.png";
-        private static readonly double[] Tint = new double[] { 190.80288696289062, 188.46664428710938, 186.76123046875 };
+        private const string GridTemplateResource = "PixCakeMemExport.watermark_alpha_grid_3000x4500.png";
+        private static readonly Style[] Styles = CreateStyles();
         private static readonly object TemplateGate = new object();
         private static readonly object CacheGate = new object();
         private static readonly Dictionary<string, Transform> Cache = new Dictionary<string, Transform>();
-        private static readonly Dictionary<string, Transform> KnownTransforms = CreateKnownTransforms();
         private static readonly Dictionary<string, DateTime> FailedUntil = new Dictionary<string, DateTime>();
+        // These describe the style currently being processed; UseStyle fills them.
+        private static double[] Tint = new double[] { 190.80288696289062, 188.46664428710938, 186.76123046875 };
+        private static Dictionary<string, Transform> KnownTransforms = new Dictionary<string, Transform>();
         private static float[] templateHigh;
         private static float[] templateHalf;
-        private static bool templateAttempted;
+        private static Style currentStyle;
+        private static string currentStyleKey = "";
+
+        private sealed class Style
+        {
+            public string Name;
+            public string ResourceName;
+            public string TemplateFileName;
+            public double[] Tint;
+            public Dictionary<string, Transform> KnownTransforms;
+            public double LoadAlphaMax;
+            public float[] TemplateHigh;
+            public float[] TemplateHalf;
+            public bool LoadAttempted;
+        }
+
+        private static Style[] CreateStyles()
+        {
+            Style legacy = new Style();
+            legacy.Name = "legacy";
+            legacy.ResourceName = TemplateResource;
+            legacy.TemplateFileName = "generic_watermark_alpha_3000x4500.png";
+            legacy.Tint = new double[] { 190.80288696289062, 188.46664428710938, 186.76123046875 };
+            legacy.KnownTransforms = CreateKnownTransforms();
+            legacy.LoadAlphaMax = AlphaMax;
+            Style grid = new Style();
+            grid.Name = "grid";
+            grid.ResourceName = GridTemplateResource;
+            grid.TemplateFileName = "generic_watermark_alpha_grid_3000x4500.png";
+            grid.Tint = new double[] { 243.38380432128906, 231.62486267089844, 215.93228149414062 };
+            grid.KnownTransforms = new Dictionary<string, Transform>();
+            grid.LoadAlphaMax = 0.5;
+            return new Style[] { legacy, grid };
+        }
+
+        private static void UseStyle(Style style)
+        {
+            lock (TemplateGate)
+            {
+                if (style.TemplateHigh == null && !style.LoadAttempted)
+                {
+                    style.LoadAttempted = true;
+                    try
+                    {
+                        byte[] rgb = null;
+                        int w = 0, h = 0;
+                        using (Stream stream = Assembly.GetExecutingAssembly().GetManifestResourceStream(style.ResourceName))
+                        {
+                            if (stream != null) rgb = PixelMath.LoadRgb24(stream, out w, out h);
+                        }
+                        if (rgb == null)
+                        {
+                            string path = Path.Combine(WatermarkStore.TemplatesDirectory, style.TemplateFileName);
+                            if (File.Exists(path)) rgb = PixelMath.LoadRgb24(path, out w, out h);
+                        }
+                        if (rgb != null && w == TW && h == TH)
+                        {
+                            float[] high = new float[TW * TH];
+                            float scale = (float)(style.LoadAlphaMax / 255.0);
+                            for (int i = 0; i < high.Length; i++)
+                            {
+                                float value = rgb[i * 3] * scale;
+                                high[i] = value > 0.5f ? 0.5f : value;
+                            }
+                            style.TemplateHigh = high;
+                            style.TemplateHalf = ResizeArea(high, TW, TH, HALF_W, HALF_H);
+                        }
+                    }
+                    catch { }
+                }
+                currentStyle = style;
+                Tint = style.Tint;
+                KnownTransforms = style.KnownTransforms;
+                templateHigh = style.TemplateHigh;
+                templateHalf = style.TemplateHalf;
+                currentStyleKey = style.Name;
+            }
+        }
+
+        private static string StyleKey(int width, int height)
+        {
+            return currentStyleKey + "|" + width.ToString() + "x" + height.ToString();
+        }
 
         private sealed class Transform
         {
@@ -79,7 +164,31 @@ namespace PixCakeMemExport
         public static byte[] TryRemove(byte[] edited, byte[] cleanOriginal, int width, int height, out string info)
         {
             info = "";
-            string key = width.ToString() + "x" + height.ToString();
+            string failures = "";
+            foreach (Style style in Styles)
+            {
+                UseStyle(style);
+                string one;
+                byte[] cleaned = TryRemoveSingleStyle(edited, cleanOriginal, width, height, out one);
+                if (cleaned != null)
+                {
+                    info = "[" + style.Name + "] " + one;
+                    return cleaned;
+                }
+                if (!string.IsNullOrEmpty(one))
+                {
+                    if (failures.Length > 0) failures += " ";
+                    failures += "[" + style.Name + "] " + one;
+                }
+            }
+            info = failures;
+            return null;
+        }
+
+        private static byte[] TryRemoveSingleStyle(byte[] edited, byte[] cleanOriginal, int width, int height, out string info)
+        {
+            info = "";
+            string key = StyleKey(width, height);
             try
             {
                 int n = checked(width * height);
@@ -231,6 +340,53 @@ namespace PixCakeMemExport
             out bool wasWatermarked, out double correlation, out string info)
         {
             wasWatermarked = false; correlation = 0.0; info = "";
+            string sizeKey = width.ToString() + "x" + height.ToString();
+            bool anyKnown = false, anyFailure = false;
+            byte[] bestCleaned = null; double bestCorr = 0.0; string bestInfo = "", cleanInfo = "", failInfo = "";
+            Style bestStyle = null;
+            foreach (Style style in Styles)
+            {
+                if (!style.KnownTransforms.ContainsKey(sizeKey)) continue;
+                anyKnown = true;
+                UseStyle(style);
+                bool oneRemoved; double oneCorr; string oneInfo;
+                byte[] processed = TryCleanWithKnownTransformSingleStyle(candidate, cleanOriginal, width, height,
+                    out oneRemoved, out oneCorr, out oneInfo);
+                if (processed == null)
+                {
+                    anyFailure = true;
+                    if (failInfo.Length > 0) failInfo += " ";
+                    failInfo += "[" + style.Name + "] " + oneInfo;
+                    continue;
+                }
+                if (oneRemoved)
+                {
+                    if (bestCleaned == null || Math.Abs(oneCorr) > Math.Abs(bestCorr))
+                    {
+                        bestCleaned = processed; bestCorr = oneCorr; bestInfo = oneInfo; bestStyle = style;
+                    }
+                }
+                else
+                {
+                    if (cleanInfo.Length > 0) cleanInfo += " ";
+                    cleanInfo += "[" + style.Name + "] " + oneInfo;
+                }
+            }
+            if (bestCleaned != null)
+            {
+                wasWatermarked = true; correlation = bestCorr;
+                info = "[" + bestStyle.Name + "] " + bestInfo;
+                return bestCleaned;
+            }
+            if (anyFailure) { info = failInfo; return null; }
+            if (anyKnown) { info = cleanInfo; return candidate; }
+            return null;
+        }
+
+        private static byte[] TryCleanWithKnownTransformSingleStyle(byte[] candidate, byte[] cleanOriginal, int width, int height,
+            out bool wasWatermarked, out double correlation, out string info)
+        {
+            wasWatermarked = false; correlation = 0.0; info = "";
             try
             {
                 int n = checked(width * height);
@@ -277,6 +433,259 @@ namespace PixCakeMemExport
             }
         }
 
+        /// <summary>
+        /// Remove a supported preview watermark from a single image without a clean A/D
+        /// reference. The style template locates the watermark; the per-pixel opacity is
+        /// estimated from a morphological background (bright overlays) and the same tint and
+        /// inverse blend used by the memory-scan path is applied inside the template support.
+        /// </summary>
+        public static byte[] TryRemoveBlind(byte[] input, int width, int height, out bool removed, out string info)
+        {
+            removed = false; info = "";
+            int n = checked(width * height);
+            if (input == null || input.Length != n * 3)
+            {
+                info = "输入图片像素尺寸不正确。";
+                return input;
+            }
+            int radius = Math.Max(2, Math.Min(8, (int)Math.Round(width / 230.0)));
+            string sizeKey = width.ToString() + "x" + height.ToString();
+            Style bestStyle = null;
+            Transform bestTransform = null;
+            float[] bestObserved = null;
+            byte[] bestTrusted = null;
+            double bestScore = 0.0, bestMean = 0.0;
+            try
+            {
+                foreach (Style style in Styles)
+                {
+                    UseStyle(style);
+                    if (!EnsureTemplates()) continue;
+                    float[] observed;
+                    byte[] trusted;
+                    BuildBlindObservation(input, width, height, style.Tint, radius, out observed, out trusted);
+                    Transform chosen = null;
+                    double score = -1.0;
+                    Transform known;
+                    if (style.KnownTransforms.TryGetValue(sizeKey, out known))
+                    {
+                        chosen = known;
+                        SampleSet samples = BuildSamples(observed, trusted, width, height);
+                        score = NccAtTransform(known.Scale, known.Tx, known.Ty, samples);
+                    }
+                    if (score < MinConfidence)
+                    {
+                        double registeredScore;
+                        Transform registered = Register(observed, trusted, width, height, out registeredScore);
+                        if (registered != null && registeredScore > score)
+                        {
+                            chosen = registered;
+                            score = registeredScore;
+                        }
+                    }
+                    if (chosen == null || score < MinConfidence) continue;
+                    double mean = MeanBlindAlphaOnSupport(observed, trusted, width, height, chosen);
+                    if (mean < 0.02) continue;
+                    if (bestStyle == null || score > bestScore)
+                    {
+                        bestStyle = style; bestTransform = chosen; bestObserved = observed; bestTrusted = trusted;
+                        bestScore = score; bestMean = mean;
+                    }
+                }
+            }
+            catch (Exception error)
+            {
+                info = "盲去水印异常：" + error.Message;
+                return input;
+            }
+            if (bestStyle == null)
+            {
+                info = "未检测到受支持的水印样式（旧图标 / 新网格均未达到注册置信度）。";
+                return input;
+            }
+            UseStyle(bestStyle);
+            byte[] result = InvertBlind(input, width, height, bestObserved, bestTransform);
+            removed = true;
+            info = "已按 " + bestStyle.Name + " 样式盲去水印（scale=" + bestTransform.Scale.ToString("F4")
+                + ", tx=" + bestTransform.Tx.ToString("F1") + ", ty=" + bestTransform.Ty.ToString("F1")
+                + ", NCC=" + bestScore.ToString("F3") + "，alpha均值=" + bestMean.ToString("F3") + "）。";
+            return result;
+        }
+
+        private static byte[] InvertBlind(byte[] input, int width, int height, float[] observed, Transform transform)
+        {
+            byte[] result = (byte[])input.Clone();
+            double xmul = 1.5 / transform.Scale;
+            double xh0 = -xmul * transform.Tx;
+            for (int y = 0; y < height; y++)
+            {
+                double yh = xmul * (y - transform.Ty);
+                int row = y * width;
+                for (int x = 0; x < width; x++)
+                {
+                    double support = SampleAlpha(templateHigh, TW, TH, xh0 + xmul * x, yh);
+                    if (support <= 0.002) continue;
+                    int p = row + x, o = p * 3;
+                    double alpha = observed[p];
+                    if (alpha <= 0.0002) continue;
+                    if (alpha > 0.6) alpha = 0.6;
+                    double inv = 1.0 / (1.0 - alpha);
+                    for (int c = 0; c < 3; c++)
+                    {
+                        double value = (input[o + c] - alpha * Tint[c]) * inv;
+                        if (value < 0.0) value = 0.0; else if (value > 255.0) value = 255.0;
+                        result[o + c] = (byte)(int)Math.Floor(value + 0.5);
+                    }
+                }
+            }
+            return result;
+        }
+
+        private static double MeanBlindAlphaOnSupport(float[] observed, byte[] trusted, int width, int height, Transform transform)
+        {
+            double xmul = 1.5 / transform.Scale;
+            double xh0 = -xmul * transform.Tx;
+            double sum = 0.0;
+            long count = 0;
+            for (int y = 0; y < height; y++)
+            {
+                double yh = xmul * (y - transform.Ty);
+                int row = y * width;
+                for (int x = 0; x < width; x++)
+                {
+                    double support = SampleAlpha(templateHigh, TW, TH, xh0 + xmul * x, yh);
+                    if (support <= 0.002) continue;
+                    sum += observed[row + x];
+                    count++;
+                }
+            }
+            return count > 0 ? sum / count : 0.0;
+        }
+
+        private static void BuildBlindObservation(byte[] rgb, int width, int height, double[] tint, int radius,
+            out float[] observed, out byte[] trusted)
+        {
+            int n = checked(width * height);
+            observed = new float[n];
+            trusted = new byte[n];
+            byte[][] backgrounds = new byte[3][];
+            byte[] plane = new byte[n];
+            byte[] opened = new byte[n];
+            for (int c = 0; c < 3; c++)
+            {
+                for (int p = 0, o = c; p < n; p++, o += 3) plane[p] = rgb[o];
+                MorphOpen(plane, opened, width, height, radius);
+                byte[] background = new byte[n];
+                Buffer.BlockCopy(opened, 0, background, 0, n);
+                backgrounds[c] = background;
+            }
+            for (int p = 0, o = 0; p < n; p++, o += 3)
+            {
+                double num = 0.0, den = 0.0;
+                for (int c = 0; c < 3; c++)
+                {
+                    double background = backgrounds[c][p];
+                    double v = tint[c] - background;
+                    den += v * v;
+                    num += v * (rgb[o + c] - background);
+                }
+                if (den <= 500.0) continue;
+                trusted[p] = 1;
+                double alpha = num / den;
+                if (alpha < 0.0) alpha = 0.0; else if (alpha > 0.6) alpha = 0.6;
+                observed[p] = (float)alpha;
+            }
+        }
+
+        private static void MorphOpen(byte[] source, byte[] destination, int width, int height, int radius)
+        {
+            byte[] a = new byte[source.Length];
+            byte[] b = new byte[source.Length];
+            MinFilterH(source, a, width, height, radius);
+            MinFilterV(a, b, width, height, radius);
+            MaxFilterH(b, a, width, height, radius);
+            MaxFilterV(a, destination, width, height, radius);
+        }
+
+        private static void MinFilterH(byte[] source, byte[] destination, int width, int height, int radius)
+        {
+            for (int y = 0; y < height; y++)
+            {
+                int row = y * width;
+                for (int x = 0; x < width; x++)
+                {
+                    int x0 = x - radius; if (x0 < 0) x0 = 0;
+                    int x1 = x + radius; if (x1 >= width) x1 = width - 1;
+                    byte minimum = 255;
+                    for (int xx = x0; xx <= x1; xx++)
+                    {
+                        byte value = source[row + xx];
+                        if (value < minimum) minimum = value;
+                    }
+                    destination[row + x] = minimum;
+                }
+            }
+        }
+
+        private static void MinFilterV(byte[] source, byte[] destination, int width, int height, int radius)
+        {
+            for (int y = 0; y < height; y++)
+            {
+                int y0 = y - radius; if (y0 < 0) y0 = 0;
+                int y1 = y + radius; if (y1 >= height) y1 = height - 1;
+                int row = y * width;
+                for (int x = 0; x < width; x++)
+                {
+                    byte minimum = 255;
+                    for (int yy = y0; yy <= y1; yy++)
+                    {
+                        byte value = source[yy * width + x];
+                        if (value < minimum) minimum = value;
+                    }
+                    destination[row + x] = minimum;
+                }
+            }
+        }
+
+        private static void MaxFilterH(byte[] source, byte[] destination, int width, int height, int radius)
+        {
+            for (int y = 0; y < height; y++)
+            {
+                int row = y * width;
+                for (int x = 0; x < width; x++)
+                {
+                    int x0 = x - radius; if (x0 < 0) x0 = 0;
+                    int x1 = x + radius; if (x1 >= width) x1 = width - 1;
+                    byte maximum = 0;
+                    for (int xx = x0; xx <= x1; xx++)
+                    {
+                        byte value = source[row + xx];
+                        if (value > maximum) maximum = value;
+                    }
+                    destination[row + x] = maximum;
+                }
+            }
+        }
+
+        private static void MaxFilterV(byte[] source, byte[] destination, int width, int height, int radius)
+        {
+            for (int y = 0; y < height; y++)
+            {
+                int y0 = y - radius; if (y0 < 0) y0 = 0;
+                int y1 = y + radius; if (y1 >= height) y1 = height - 1;
+                int row = y * width;
+                for (int x = 0; x < width; x++)
+                {
+                    byte maximum = 0;
+                    for (int yy = y0; yy <= y1; yy++)
+                    {
+                        byte value = source[yy * width + x];
+                        if (value > maximum) maximum = value;
+                    }
+                    destination[row + x] = maximum;
+                }
+            }
+        }
         private static byte[] InvertWithKnownTransform(byte[] edited, int width, int height, Transform transform)
         {
             int n = checked(width * height);
@@ -401,34 +810,9 @@ namespace PixCakeMemExport
 
         private static bool EnsureTemplates()
         {
-            lock (TemplateGate)
-            {
-                if (templateHigh != null) return true;
-                if (templateAttempted) return false;
-                templateAttempted = true;
-                try
-                {
-                    byte[] rgb = null;
-                    int w = 0, h = 0;
-                    using (Stream stream = Assembly.GetExecutingAssembly().GetManifestResourceStream(TemplateResource))
-                    {
-                        if (stream != null) rgb = PixelMath.LoadRgb24(stream, out w, out h);
-                    }
-                    if (rgb == null)
-                    {
-                        string path = Path.Combine(WatermarkStore.TemplatesDirectory, "generic_watermark_alpha_3000x4500.png");
-                        if (File.Exists(path)) rgb = PixelMath.LoadRgb24(path, out w, out h);
-                    }
-                    if (rgb == null || w != TW || h != TH) return false;
-                    float[] high = new float[TW * TH];
-                    float scale = (float)(AlphaMax / 255.0);
-                    for (int i = 0; i < high.Length; i++) high[i] = rgb[i * 3] * scale;
-                    templateHigh = high;
-                    templateHalf = ResizeArea(high, TW, TH, HALF_W, HALF_H);
-                    return true;
-                }
-                catch { return false; }
-            }
+            if (templateHigh != null) return true;
+            UseStyle(currentStyle ?? Styles[0]);
+            return templateHigh != null;
         }
 
         private static void BuildObservation(byte[] edited, byte[] clean, int w, int h, out float[] observed, out byte[] trusted, out int trustedCount)
