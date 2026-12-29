@@ -32,6 +32,27 @@ namespace PixCakeMemExport
         private static extern bool ReadProcessMemory(IntPtr handle, IntPtr address, IntPtr buffer, UIntPtr size, out UIntPtr bytesRead);
         [DllImport("kernel32.dll", SetLastError = true)]
         private static extern UIntPtr VirtualQueryEx(IntPtr handle, IntPtr address, out MEMORY_BASIC_INFORMATION info, UIntPtr length);
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern IntPtr CreateToolhelp32Snapshot(uint flags, uint processId);
+        [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+        private static extern bool Process32FirstW(IntPtr snapshot, ref PROCESSENTRY32W entry);
+        [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+        private static extern bool Process32NextW(IntPtr snapshot, ref PROCESSENTRY32W entry);
+
+        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+        private struct PROCESSENTRY32W
+        {
+            public uint dwSize;
+            public uint cntUsage;
+            public uint th32ProcessID;
+            public IntPtr th32DefaultHeapID;
+            public uint th32ModuleID;
+            public uint cntThreads;
+            public uint th32ParentProcessID;
+            public int pcPriClassBase;
+            public uint dwFlags;
+            [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 260)] public string szExeFile;
+        }
 
         [StructLayout(LayoutKind.Explicit, Size = 48)]
         private struct MEMORY_BASIC_INFORMATION
@@ -59,17 +80,54 @@ namespace PixCakeMemExport
 
         public static int[] GetPixcakePids()
         {
+            List<int> ids = new List<int>();
             Process[] processes = Process.GetProcessesByName("pixcake");
-            int[] ids = new int[processes.Length];
             try
             {
-                for (int i = 0; i < processes.Length; i++) ids[i] = processes[i].Id;
+                foreach (Process p in processes)
+                {
+                    try
+                    {
+                        int id = p.Id;
+                        if (!ids.Contains(id)) ids.Add(id);
+                    }
+                    catch { }
+                }
             }
             finally
             {
                 foreach (Process p in processes) { try { p.Dispose(); } catch { } }
             }
-            return ids;
+            // Some GUI hosts have seen Process.GetProcessesByName return an empty list
+            // while the OS snapshot still lists PixCake. Always merge the snapshot so
+            // lookup does not depend on a single enumeration API.
+            foreach (int id in GetProcessIdsFromSnapshot("pixcake.exe"))
+                if (!ids.Contains(id)) ids.Add(id);
+            return ids.ToArray();
+        }
+
+        internal static int[] GetProcessIdsFromSnapshot(string exeName)
+        {
+            const uint TH32CS_SNAPPROCESS = 0x00000002;
+            List<int> ids = new List<int>();
+            if (string.IsNullOrEmpty(exeName)) return ids.ToArray();
+            IntPtr snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+            if (snapshot == IntPtr.Zero || snapshot == new IntPtr(-1)) return ids.ToArray();
+            try
+            {
+                PROCESSENTRY32W entry = new PROCESSENTRY32W();
+                entry.dwSize = (uint)Marshal.SizeOf(typeof(PROCESSENTRY32W));
+                if (Process32FirstW(snapshot, ref entry))
+                {
+                    do
+                    {
+                        if (string.Equals(entry.szExeFile, exeName, StringComparison.OrdinalIgnoreCase))
+                            ids.Add((int)entry.th32ProcessID);
+                    } while (Process32NextW(snapshot, ref entry));
+                }
+            }
+            finally { CloseHandle(snapshot); }
+            return ids.ToArray();
         }
 
         /// <summary>Explicit PID is pinned. Otherwise select the largest pixcake.exe instance.</summary>
@@ -95,27 +153,27 @@ namespace PixCakeMemExport
                 }
             }
 
-            Process[] processes = Process.GetProcessesByName("pixcake");
+            int[] ids = GetPixcakePids();
             int chosen = 0;
             int fallback = 0;
             long chosenWorkingSet = -1;
-            try
+            foreach (int id in ids)
             {
-                foreach (Process p in processes)
+                if (fallback == 0) fallback = id;
+                Process p = null;
+                try
                 {
-                    try
-                    {
-                        if (fallback == 0) fallback = p.Id;
-                        long ws;
-                        try { ws = p.WorkingSet64; } catch { continue; }
-                        if (ws > chosenWorkingSet) { chosenWorkingSet = ws; chosen = p.Id; }
-                    }
-                    catch { }
+                    p = Process.GetProcessById(id);
+                    if (!string.Equals(p.ProcessName, "pixcake", StringComparison.OrdinalIgnoreCase)) continue;
+                    long ws;
+                    try { ws = p.WorkingSet64; } catch { continue; }
+                    if (ws > chosenWorkingSet) { chosenWorkingSet = ws; chosen = id; }
                 }
-            }
-            finally
-            {
-                foreach (Process p in processes) { try { p.Dispose(); } catch { } }
+                catch { }
+                finally
+                {
+                    if (p != null) p.Dispose();
+                }
             }
             if (chosen > 0) return chosen;
             if (fallback > 0) return fallback;

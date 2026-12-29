@@ -1,4 +1,5 @@
 using System;
+using System.Diagnostics;
 using System.IO;
 using PixCakeMemExport;
 
@@ -221,6 +222,11 @@ internal static class CoreTests
             WatermarkStore.Configure(oldDirectory);
             try { if (Directory.Exists(tempDirectory)) Directory.Delete(tempDirectory, true); } catch { }
         }
+
+        // ---- OS process snapshot fallback (used when Process.GetProcessesByName is empty) ----
+        Process snapshotSelf = Process.GetCurrentProcess();
+        int[] snapshotIds = MemorySession.GetProcessIdsFromSnapshot(snapshotSelf.ProcessName + ".exe");
+        Check(Array.IndexOf(snapshotIds, snapshotSelf.Id) >= 0, "Toolhelp process snapshot finds the current process");
 
         // ---- whole-frame integrity (torn / compositor / readback junk) ----
         int fw = 640, fh = 480;
