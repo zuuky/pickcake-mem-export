@@ -1,8 +1,13 @@
 _test*/
 _diag*
 导出结果/
+tests/bin/
+tests/out/
+tests/__pycache__/
+__pycache__/
 bin/
 obj/
+.idea/
 *.user
 *.pdb
 *.obj

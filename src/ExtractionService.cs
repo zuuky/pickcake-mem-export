@@ -1,0 +1,422 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.Threading;
+
+namespace PixCakeMemExport
+{
+    public sealed class ImageArtifact
+    {
+        public byte[] Png;
+        public int Width;
+        public int Height;
+        public string Sha256;
+        public string Format;
+        public string[] Addresses;
+        public double OriginalErrorPercent;
+        public bool WatermarkRemoved;
+        public string WatermarkSource;
+        public DateTime CapturedUtc;
+        public string ETag { get { return "\"" + Sha256 + "\""; } }
+
+        public Dictionary<string, object> ToJson(string sessionId)
+        {
+            Dictionary<string, object> image = new Dictionary<string, object>();
+            image["url"] = "/v1/sessions/" + sessionId + "/image";
+            image["etag"] = ETag;
+            image["sha256"] = Sha256;
+            image["width"] = Width;
+            image["height"] = Height;
+            image["byteLength"] = Png.Length;
+            image["format"] = Format;
+            image["address"] = Addresses != null && Addresses.Length > 0 ? Addresses[0] : null;
+            image["addresses"] = Addresses;
+            image["originalErrorPercent"] = Math.Round(OriginalErrorPercent, 4);
+            image["watermarkRemoved"] = WatermarkRemoved;
+            image["watermarkSource"] = WatermarkSource;
+            image["capturedAt"] = TimeText(CapturedUtc);
+            return image;
+        }
+
+        public static string TimeText(DateTime utc)
+        {
+            return utc.ToString("yyyy-MM-ddTHH:mm:ss.fffZ", CultureInfo.InvariantCulture);
+        }
+    }
+
+    /// <summary>One original photo monitored by a continuously retrying, cancellable worker.</summary>
+    public sealed class ExtractionSession
+    {
+        private readonly object sync = new object();
+        private readonly ManualResetEvent stopEvent = new ManualResetEvent(false);
+        private readonly ExtractionManager manager;
+        private readonly string id;
+        private readonly string originalPath;
+        private readonly OriginalImage original;
+        private readonly PreviewSize preview;
+        private readonly double thresholdPercent;
+        private double activeThresholdPercent;
+        private readonly int intervalMs;
+        private readonly int requestedPid;
+        private readonly bool singleShot;
+        private readonly DateTime createdUtc;
+        private DateTime updatedUtc;
+        private DateTime? lastScanUtc;
+        private Thread worker;
+        private volatile bool stopping;
+        private bool scanning;
+        private ImageArtifact image;
+        private string pendingSha256;
+        private string lastError;
+        private string message = "等待首次扫描...";
+        private string scanProgressText = "等待检索";
+        private int scanProgress;
+        private int lastPid;
+        private int missStreak;
+        private string[] preferredFormats;
+        private int restrictedSinceFull;
+        private bool relaxedOnly;
+        private bool completed;
+        private const int FullScanEvery = 10;
+
+        internal ExtractionSession(ExtractionManager manager, string id, string originalPath,
+            OriginalImage original, PreviewSize preview, double thresholdPercent, int intervalMs, int requestedPid, bool singleShot)
+        {
+            this.manager = manager;
+            this.id = id;
+            this.originalPath = originalPath;
+            this.original = original;
+            this.preview = preview;
+            this.thresholdPercent = thresholdPercent;
+            this.activeThresholdPercent = thresholdPercent;
+            this.intervalMs = intervalMs;
+            this.requestedPid = requestedPid;
+            this.singleShot = singleShot;
+            createdUtc = DateTime.UtcNow;
+            updatedUtc = createdUtc;
+        }
+
+        public string Id { get { return id; } }
+
+        public void Start()
+        {
+            worker = new Thread(SafeWorkerLoop);
+            worker.IsBackground = true;
+            worker.Name = "PixCakeExtract-" + id.Substring(0, 8);
+            worker.Start();
+        }
+
+        public void Stop()
+        {
+            lock (sync)
+            {
+                if (stopping) return;
+                stopping = true;
+                message = "已停止";
+                updatedUtc = DateTime.UtcNow;
+                Monitor.PulseAll(sync);
+            }
+            try { stopEvent.Set(); } catch { }
+        }
+
+        public ImageArtifact WaitForImage(int waitMs)
+        {
+            lock (sync)
+            {
+                DateTime deadline = DateTime.UtcNow.AddMilliseconds(Math.Max(0, waitMs));
+                while (image == null && !stopping)
+                {
+                    int remaining = (int)(deadline - DateTime.UtcNow).TotalMilliseconds;
+                    if (remaining <= 0) break;
+                    Monitor.Wait(sync, Math.Min(remaining, 1000));
+                }
+                return image;
+            }
+        }
+
+        public Dictionary<string, object> Snapshot()
+        {
+            lock (sync)
+            {
+                Dictionary<string, object> data = new Dictionary<string, object>();
+                data["id"] = id;
+                data["state"] = stopping ? "stopped" : (image != null ? "ready" : (lastError != null ? "error" : "waiting"));
+                data["scanning"] = scanning;
+                data["originalPath"] = originalPath;
+                data["previewWidth"] = preview.Width;
+                data["previewHeight"] = preview.Height;
+                data["thresholdPercent"] = thresholdPercent;
+                data["effectiveThresholdPercent"] = activeThresholdPercent;
+                data["intervalMs"] = intervalMs;
+                data["pid"] = lastPid > 0 ? lastPid : requestedPid;
+                data["createdAt"] = ImageArtifact.TimeText(createdUtc);
+                data["updatedAt"] = ImageArtifact.TimeText(updatedUtc);
+                data["lastScanAt"] = lastScanUtc.HasValue ? ImageArtifact.TimeText(lastScanUtc.Value) : null;
+                data["lastError"] = lastError;
+                data["message"] = message;
+                data["scanProgress"] = scanProgress;
+                data["scanProgressText"] = scanProgressText;
+                data["pendingSha256"] = pendingSha256;
+                data["scanOnce"] = singleShot;
+                data["completed"] = completed;
+                data["image"] = image != null ? image.ToJson(id) : null;
+                return data;
+            }
+        }
+
+        private void UpdateScanProgress(int percent, string text)
+        {
+            if (percent < 0) percent = 0;
+            if (percent > 100) percent = 100;
+            lock (sync)
+            {
+                scanProgress = percent;
+                scanProgressText = text ?? "";
+                if (!string.IsNullOrEmpty(text)) message = text;
+                updatedUtc = DateTime.UtcNow;
+            }
+        }
+
+        private void WorkerLoop()
+        {
+            int errorStreak = 0;
+            while (!stopping)
+            {
+                bool hadError = false;
+                int delay = intervalMs;
+                manager.ScanGate.Wait();
+                try
+                {
+                    if (stopping) break;
+                    lock (sync)
+                    {
+                        scanning = true;
+                        scanProgress = 0;
+                        scanProgressText = "准备连接 PixCake...";
+                        message = "正在连接 PixCake...";
+                        updatedUtc = DateTime.UtcNow;
+                    }
+                    int pid = MemorySession.ResolvePixcakePid(requestedPid);
+                    lock (sync)
+                    {
+                        lastPid = pid;
+                        scanProgress = 0;
+                        scanProgressText = "准备并行检索内存...";
+                        message = "已连接 PID " + pid.ToString() + "，准备并行检索内存...";
+                        updatedUtc = DateTime.UtcNow;
+                    }
+                    ScanOutcome outcome;
+                    bool fullScan = preferredFormats == null || preferredFormats.Length == 0 || restrictedSinceFull >= FullScanEvery;
+                    string[] scanFormats = fullScan ? null : preferredFormats;
+                    using (MemorySession memory = MemorySession.Open(pid))
+                    {
+                        outcome = ImageScanner.Scan(memory, original, preview, activeThresholdPercent, UpdateScanProgress,
+                            delegate { return stopping; }, scanFormats, relaxedOnly, true);
+                    }
+                    if (outcome.Cancelled || stopping) break;
+                    if (outcome.ThresholdAutoRaised && outcome.EffectiveThresholdPercent > activeThresholdPercent)
+                        activeThresholdPercent = outcome.EffectiveThresholdPercent;
+                    if (outcome.UsedRelaxed) relaxedOnly = true;
+                    else if (outcome.Edited || outcome.FoundOriginal) relaxedOnly = false;
+                    // CPU optimisation: once a round finds which pixel layouts actually
+                    // hold this photo, scan only those layouts for the next few rounds;
+                    // perform a full all-layout scan periodically to discover layout changes.
+                    if (outcome.HitFormats != null && outcome.HitFormats.Length > 0)
+                    {
+                        preferredFormats = outcome.HitFormats;
+                        if (fullScan) restrictedSinceFull = 0; else restrictedSinceFull++;
+                    }
+                    else if (fullScan)
+                    {
+                        if (preferredFormats == null || preferredFormats.Length == 0)
+                            preferredFormats = new string[] { "RGB24", "RGBA32" };
+                        restrictedSinceFull = 0;
+                    }
+                    else
+                    {
+                        restrictedSinceFull++;
+                    }
+                    ImageArtifact artifact = null;
+                    if (outcome.Edited && outcome.Image != null)
+                    {
+                        artifact = new ImageArtifact();
+                        artifact.Png = PixelMath.EncodePng(outcome.Image.Rgb, outcome.Image.Width, outcome.Image.Height);
+                        artifact.Width = outcome.Image.Width;
+                        artifact.Height = outcome.Image.Height;
+                        artifact.Sha256 = outcome.Image.Sha256;
+                        artifact.Format = outcome.Image.Format;
+                        artifact.Addresses = outcome.Image.Addresses;
+                        artifact.OriginalErrorPercent = outcome.Image.OriginalErrorPercent;
+                        artifact.WatermarkRemoved = outcome.Image.WatermarkRemoved;
+                        artifact.WatermarkSource = outcome.Image.WatermarkSource;
+                        artifact.CapturedUtc = DateTime.UtcNow;
+                    }
+                    errorStreak = 0;
+                    lock (sync)
+                    {
+                        lastScanUtc = DateTime.UtcNow;
+                        updatedUtc = DateTime.UtcNow;
+                        lastError = null;
+                        scanProgress = 100;
+                        scanProgressText = "本轮检索完成";
+                        message = outcome.Summary;
+                        if (artifact != null)
+                        {
+                            // Publish the first fully validated result immediately. Waiting for
+                            // an identical second round can miss a short-lived edit state; full
+                            // frame integrity and watermark validation already filter torn reads.
+                            missStreak = 0;
+                            image = artifact;
+                            pendingSha256 = null;
+                        }
+                        else
+                        {
+                            // Two consecutive clean scans are needed before withdrawing the
+                            // last image. A single race during a memory rewrite stays harmless.
+                            missStreak++;
+                            pendingSha256 = null;
+                            if (missStreak >= 2) image = null;
+                        }
+                        scanning = false;
+                        Monitor.PulseAll(sync);
+                    }
+                }
+                catch (Exception ex)
+                {
+                    hadError = true;
+                    errorStreak++;
+                    delay = Backoff(intervalMs, errorStreak);
+                    lock (sync)
+                    {
+                        lastScanUtc = DateTime.UtcNow;
+                        updatedUtc = DateTime.UtcNow;
+                        lastError = ex.Message;
+                        message = ex.Message;
+                        scanProgress = 0;
+                        scanProgressText = "本轮检索异常，稍后重试";
+                        missStreak = 0;
+                        pendingSha256 = null;
+                        if (errorStreak >= 3) image = null;
+                        scanning = false;
+                        Monitor.PulseAll(sync);
+                    }
+                }
+                finally
+                {
+                    try { manager.ScanGate.Release(); } catch { }
+                }
+                if (stopping) break;
+                if (singleShot) break;
+                if (!hadError) delay = intervalMs;
+                try { WaitHandle.WaitAny(new WaitHandle[] { stopEvent }, delay); } catch { }
+            }
+            lock (sync)
+            {
+                scanning = false;
+                completed = true;
+                if (stopping || !singleShot) message = "已停止";
+                updatedUtc = DateTime.UtcNow;
+                Monitor.PulseAll(sync);
+            }
+        }
+
+        private void SafeWorkerLoop()
+        {
+            try { WorkerLoop(); }
+            catch (Exception error)
+            {
+                // A bug or an unexpected OS error must never tear down the whole API process.
+                lock (sync)
+                {
+                    scanning = false;
+                    completed = true;
+                    lastError = error.Message;
+                    message = "工作线程异常：" + error.Message;
+                    updatedUtc = DateTime.UtcNow;
+                    Monitor.PulseAll(sync);
+                }
+            }
+        }
+
+        private static int Backoff(int intervalMs, int errorStreak)
+        {
+            int shift = Math.Min(Math.Max(0, errorStreak - 1), 4);
+            long value = (long)intervalMs << shift;
+            if (value > 30000) value = 30000;
+            if (value < intervalMs) value = intervalMs;
+            return (int)value;
+        }
+    }
+
+    public sealed class ExtractionManager
+    {
+        private readonly object gate = new object();
+        private readonly Dictionary<string, ExtractionSession> sessions = new Dictionary<string, ExtractionSession>();
+        private bool stopping;
+        internal readonly SemaphoreSlim ScanGate = new SemaphoreSlim(1, 1);
+
+        public ExtractionSession Create(string originalPath, double thresholdPercent, int intervalMs, int requestedPid, bool singleShot = false)
+        {
+            if (string.IsNullOrWhiteSpace(originalPath)) throw new ArgumentException("originalPath 不能为空。");
+            if (thresholdPercent < 0.1 || thresholdPercent > 100.0) throw new ArgumentException("thresholdPercent 必须在 0.1 到 100 之间。");
+            if (intervalMs < 200 || intervalMs > 60000) throw new ArgumentException("intervalMs 必须在 200 到 60000 之间。");
+            if (requestedPid < 0) throw new ArgumentException("pid 不能为负数。");
+            OriginalImage original = OriginalImage.Load(originalPath);
+            PreviewSize preview = original.InferPreviewSize();
+            ExtractionSession session = null;
+            lock (gate)
+            {
+                if (stopping) throw new InvalidOperationException("服务正在停止。");
+                string id = Guid.NewGuid().ToString("N");
+                session = new ExtractionSession(this, id, original.FilePath, original, preview, thresholdPercent, intervalMs, requestedPid, singleShot);
+                sessions[id] = session;
+                session.Start();
+            }
+            return session;
+        }
+
+        public ExtractionSession Get(string id)
+        {
+            lock (gate)
+            {
+                ExtractionSession session;
+                return sessions.TryGetValue(id, out session) ? session : null;
+            }
+        }
+
+        public List<Dictionary<string, object>> ListSnapshots()
+        {
+            List<ExtractionSession> copy;
+            lock (gate) copy = new List<ExtractionSession>(sessions.Values);
+            List<Dictionary<string, object>> result = new List<Dictionary<string, object>>();
+            foreach (ExtractionSession session in copy) result.Add(session.Snapshot());
+            return result;
+        }
+
+        public int Count { get { lock (gate) return sessions.Count; } }
+
+        public bool Delete(string id)
+        {
+            ExtractionSession session;
+            lock (gate)
+            {
+                if (!sessions.TryGetValue(id, out session)) return false;
+                sessions.Remove(id);
+            }
+            session.Stop();
+            return true;
+        }
+
+        public void StopAll()
+        {
+            List<ExtractionSession> copy;
+            lock (gate)
+            {
+                stopping = true;
+                copy = new List<ExtractionSession>(sessions.Values);
+                sessions.Clear();
+            }
+            foreach (ExtractionSession session in copy) session.Stop();
+        }
+    }
+}
