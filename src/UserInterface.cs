@@ -13,8 +13,8 @@ using System.Windows.Forms;
 [assembly: AssemblyTitle("PixCakeMemExport")]
 [assembly: AssemblyDescription("PixCake memory image extraction UI")]
 [assembly: AssemblyProduct("PixCakeMemExport")]
-[assembly: AssemblyVersion("3.2.4.0")]
-[assembly: AssemblyFileVersion("3.2.4.0")]
+[assembly: AssemblyVersion("3.2.5.0")]
+[assembly: AssemblyFileVersion("3.2.5.0")]
 
 namespace PixCakeMemExport
 {

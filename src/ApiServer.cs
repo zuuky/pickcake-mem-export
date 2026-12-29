@@ -157,7 +157,7 @@ namespace PixCakeMemExport
         {
             Dictionary<string, object> data = new Dictionary<string, object>();
             data["name"] = "PixCakeMemExport API";
-            data["version"] = "3.2.4";
+            data["version"] = "3.2.5";
             data["endpoints"] = new string[] { "GET /health", "GET /v1/sessions", "POST /v1/sessions", "GET /v1/sessions/{id}", "GET /v1/sessions/{id}/image", "DELETE /v1/sessions/{id}" };
             return Reply.Json(200, data);
         }
@@ -169,7 +169,7 @@ namespace PixCakeMemExport
             Dictionary<string, object> data = new Dictionary<string, object>();
             data["ok"] = true;
             data["name"] = "PixCakeMemExport API";
-            data["version"] = "3.2.4";
+            data["version"] = "3.2.5";
             data["pid"] = ownPid;
             data["uptimeSeconds"] = Math.Round((DateTime.UtcNow - startedUtc).TotalSeconds, 1);
             data["pixcakePids"] = pids;

@@ -49,6 +49,10 @@ namespace PixCakeMemExport
             public double[] Tint;
             public Dictionary<string, Transform> KnownTransforms;
             public double LoadAlphaMax;
+            // Minimum registration NCC for the standalone blind path. The grid
+            // watermark's thin, low-opacity overlay reaches lower genuine scores than
+            // the legacy icon; this is separate from the memory-scan confidence gate.
+            public double BlindMinConfidence;
             public float[] TemplateHigh;
             public float[] TemplateHalf;
             public bool LoadAttempted;
@@ -63,6 +67,7 @@ namespace PixCakeMemExport
             legacy.Tint = new double[] { 190.80288696289062, 188.46664428710938, 186.76123046875 };
             legacy.KnownTransforms = CreateKnownTransforms();
             legacy.LoadAlphaMax = AlphaMax;
+            legacy.BlindMinConfidence = MinConfidence;
             Style grid = new Style();
             grid.Name = "grid";
             grid.ResourceName = GridTemplateResource;
@@ -70,6 +75,7 @@ namespace PixCakeMemExport
             grid.Tint = new double[] { 243.38380432128906, 231.62486267089844, 215.93228149414062 };
             grid.KnownTransforms = new Dictionary<string, Transform>();
             grid.LoadAlphaMax = 0.5;
+            grid.BlindMinConfidence = 0.13;
             return new Style[] { legacy, grid };
         }
 
@@ -455,6 +461,7 @@ namespace PixCakeMemExport
             float[] bestObserved = null;
             byte[] bestTrusted = null;
             double bestScore = 0.0, bestMean = 0.0;
+            string diagnostics = "";
             try
             {
                 foreach (Style style in Styles)
@@ -466,6 +473,7 @@ namespace PixCakeMemExport
                     BuildBlindObservation(input, width, height, style.Tint, radius, out observed, out trusted);
                     Transform chosen = null;
                     double score = -1.0;
+                    double registeredScore = double.NaN;
                     Transform known;
                     if (style.KnownTransforms.TryGetValue(sizeKey, out known))
                     {
@@ -473,9 +481,8 @@ namespace PixCakeMemExport
                         SampleSet samples = BuildSamples(observed, trusted, width, height);
                         score = NccAtTransform(known.Scale, known.Tx, known.Ty, samples);
                     }
-                    if (score < MinConfidence)
+                    if (score < style.BlindMinConfidence)
                     {
-                        double registeredScore;
                         Transform registered = Register(observed, trusted, width, height, out registeredScore);
                         if (registered != null && registeredScore > score)
                         {
@@ -483,9 +490,20 @@ namespace PixCakeMemExport
                             score = registeredScore;
                         }
                     }
-                    if (chosen == null || score < MinConfidence) continue;
+                    if (chosen == null || score < style.BlindMinConfidence)
+                    {
+                        double shownScore = chosen != null ? score : (double.IsNaN(registeredScore) ? score : registeredScore);
+                        if (diagnostics.Length > 0) diagnostics += "；";
+                        diagnostics += style.Name + " NCC=" + shownScore.ToString("F3") + "（阈值 " + style.BlindMinConfidence.ToString("F2") + "）";
+                        continue;
+                    }
                     double mean = MeanBlindAlphaOnSupport(observed, trusted, width, height, chosen);
-                    if (mean < 0.02) continue;
+                    if (mean < 0.02)
+                    {
+                        if (diagnostics.Length > 0) diagnostics += "；";
+                        diagnostics += style.Name + " 支撑区alpha均值=" + mean.ToString("F3") + "（阈值 0.020）";
+                        continue;
+                    }
                     if (bestStyle == null || score > bestScore)
                     {
                         bestStyle = style; bestTransform = chosen; bestObserved = observed; bestTrusted = trusted;
@@ -500,7 +518,7 @@ namespace PixCakeMemExport
             }
             if (bestStyle == null)
             {
-                info = "未检测到受支持的水印样式（旧图标 / 新网格均未达到注册置信度）。";
+                info = "未检测到受支持的水印样式（旧图标 / 新网格未达到注册阈值：" + diagnostics + "）。";
                 return input;
             }
             UseStyle(bestStyle);
