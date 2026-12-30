@@ -14,8 +14,6 @@ namespace PixCakeMemExport
         public string Format;
         public string[] Addresses;
         public double OriginalErrorPercent;
-        public bool WatermarkRemoved;
-        public string WatermarkSource;
         public DateTime CapturedUtc;
         public string ETag { get { return "\"" + Sha256 + "\""; } }
 
@@ -32,8 +30,6 @@ namespace PixCakeMemExport
             image["address"] = Addresses != null && Addresses.Length > 0 ? Addresses[0] : null;
             image["addresses"] = Addresses;
             image["originalErrorPercent"] = Math.Round(OriginalErrorPercent, 4);
-            image["watermarkRemoved"] = WatermarkRemoved;
-            image["watermarkSource"] = WatermarkSource;
             image["capturedAt"] = TimeText(CapturedUtc);
             return image;
         }
@@ -208,7 +204,7 @@ namespace PixCakeMemExport
                         scanProgressText = "准备并行检索内存...";
                         message = "已连接 PID " + pid.ToString() + (hookActive
                             ? "，PixCake 原生 Hook 已生效，准备并行检索内存..."
-                            : "，原生 Hook 未生效，将按兼容模式处理...");
+                            : "，原生 Hook 未生效，提取结果可能仍带预览水印...");
                         updatedUtc = DateTime.UtcNow;
                     }
                     ScanOutcome outcome;
@@ -217,7 +213,7 @@ namespace PixCakeMemExport
                     using (MemorySession memory = MemorySession.Open(pid))
                     {
                         outcome = ImageScanner.Scan(memory, original, preview, activeThresholdPercent, UpdateScanProgress,
-                            delegate { return stopping; }, scanFormats, relaxedOnly, true, hookActive);
+                            delegate { return stopping; }, scanFormats, relaxedOnly, true);
                     }
                     if (outcome.Cancelled || stopping) break;
                     if (outcome.ThresholdAutoRaised && outcome.EffectiveThresholdPercent > activeThresholdPercent)
@@ -253,8 +249,6 @@ namespace PixCakeMemExport
                         artifact.Format = outcome.Image.Format;
                         artifact.Addresses = outcome.Image.Addresses;
                         artifact.OriginalErrorPercent = outcome.Image.OriginalErrorPercent;
-                        artifact.WatermarkRemoved = outcome.Image.WatermarkRemoved;
-                        artifact.WatermarkSource = outcome.Image.WatermarkSource;
                         artifact.CapturedUtc = DateTime.UtcNow;
                     }
                     errorStreak = 0;
@@ -270,7 +264,7 @@ namespace PixCakeMemExport
                         {
                             // Publish the first fully validated result immediately. Waiting for
                             // an identical second round can miss a short-lived edit state; full
-                            // frame integrity and watermark validation already filter torn reads.
+                            // per-frame integrity checks already filter torn reads.
                             missStreak = 0;
                             image = artifact;
                             pendingSha256 = null;

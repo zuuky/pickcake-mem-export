@@ -16,8 +16,6 @@ namespace PixCakeMemExport
         public string Format;
         public string[] Addresses;
         public double OriginalErrorPercent;
-        public bool WatermarkRemoved;
-        public string WatermarkSource;
     }
 
     public sealed class ScanOutcome
@@ -49,8 +47,6 @@ namespace PixCakeMemExport
         public List<ulong> Addresses = new List<ulong>();
         public byte[] Rgb;
         public double OriginalError;
-        public bool Dewatermarked;
-        public double BeforeCorrelation;
         public bool TornChecked;
         public bool Torn;
         public ulong MaxAddress { get { ulong m = 0; foreach (ulong a in Addresses) if (a > m) m = a; return m; } }
@@ -77,7 +73,7 @@ namespace PixCakeMemExport
 
         public static ScanOutcome Scan(MemorySession memory, OriginalImage original, PreviewSize size, double thresholdPercent,
             Action<int, string> progress, Func<bool> cancelled, string[] allowedFormats = null, bool relaxedOnly = false,
-            bool autoThreshold = false, bool skipWatermarkRemoval = false)
+            bool autoThreshold = false)
         {
             if (memory == null || original == null || size == null) throw new ArgumentNullException();
             if (thresholdPercent < 0.1 || thresholdPercent > 100.0) throw new ArgumentOutOfRangeException("thresholdPercent");
@@ -166,7 +162,7 @@ namespace PixCakeMemExport
                     List<string> hitFormats = new List<string>();
                     foreach (CandidateHit hit in allHits) if (!hitFormats.Contains(hit.Format)) hitFormats.Add(hit.Format);
                     foreach (string format in hitFormats) if (!observedFormats.Contains(format)) observedFormats.Add(format);
-                    ScanOutcome result = Analyze(allHits, original, width, height, skipWatermarkRemoval);
+                    ScanOutcome result = Analyze(allHits, width, height);
                     result.HitFormats = observedFormats.ToArray();
                     result.UsedRelaxed = relaxed;
                     result.EffectiveThresholdPercent = currentThresholdPercent;
@@ -177,7 +173,7 @@ namespace PixCakeMemExport
                         if (autoThreshold && autoRounds < MaxAutoRounds && bestNearMiss != double.MaxValue && result.Image != null)
                         {
                             double candidateNearPercent = bestNearMiss * 100.0 / 255.0;
-                            // A low threshold can first surface a nearly-original cleaned frame.
+                            // A low threshold can first surface a nearly-original frame.
                             // If a larger near miss exists, try to include that real edit too.
                             if (result.Image.OriginalErrorPercent < 0.5
                                 && candidateNearPercent < AutoCeilingPercent - 0.01
@@ -324,7 +320,7 @@ namespace PixCakeMemExport
                     for (int i = 0; i < fractions.Length; i++) { fractions[i] = 1.0; percents[i] = 100; }
                     lastPercent = 100;
                 }
-                Report(progress, 100, prefix + "：全部 " + formats.Count.ToString() + " 个检索线程已完成，正在匹配编辑无水印结果...");
+                Report(progress, 100, prefix + "：全部 " + formats.Count.ToString() + " 个检索线程已完成，正在匹配编辑结果...");
             }
         }
 
@@ -647,7 +643,13 @@ namespace PixCakeMemExport
             return resolved;
         }
 
-        private static ScanOutcome Analyze(List<CandidateHit> hits, OriginalImage original, int width, int height, bool skipWatermarkRemoval)
+        /// <summary>
+        /// Groups identical buffers, rejects the untouched original and unfinished
+        /// in-progress frames, then returns the complete edited buffer with the highest
+        /// allocation address (the most recently allocated preview). No pixels are
+        /// modified after reading; preview-clean output relies solely on the manual hook.
+        /// </summary>
+        private static ScanOutcome Analyze(List<CandidateHit> hits, int width, int height)
         {
             if (hits == null || hits.Count == 0) return new ScanOutcome();
             Dictionary<string, ImageVariant> map = new Dictionary<string, ImageVariant>();
@@ -670,236 +672,6 @@ namespace PixCakeMemExport
             foreach (ImageVariant v in variants)
                 if (v.OriginalError < cleanBase.OriginalError) cleanBase = v;
             cleanBase.Addresses.Sort();
-            if (skipWatermarkRemoval) return AnalyzeHookClean(variants, cleanBase, width, height, original);
-            string fallbackInfo = "";
-            if (variants.Count == 1) return OriginalOnly(cleanBase, width, height);
-
-            ImageVariant liveReference = null;
-            foreach (ImageVariant v in variants)
-            {
-                if (v == cleanBase) continue;
-                PixelDiff diff = PixelMath.ComputeDiff(cleanBase.Rgb, v.Rgb, width, height);
-                if (!WatermarkCleaner.IsWatermarkDifference(diff)) continue;
-                if (liveReference == null || v.OriginalError < liveReference.OriginalError) liveReference = v;
-            }
-
-            ImageVariant reference = liveReference;
-            string watermarkSource = liveReference != null ? "live" : null;
-            if (liveReference != null)
-            {
-                // Replace a poisoned cache before SaveIfMissing refuses to overwrite it.
-                byte[] existing = WatermarkStore.Load(original.Sha256, width, height);
-                if (existing != null)
-                {
-                    PixelDiff existingDiff = PixelMath.ComputeDiff(cleanBase.Rgb, existing, width, height);
-                    if (!WatermarkCleaner.IsWatermarkDifference(existingDiff))
-                        WatermarkStore.Delete(original.Sha256, width, height);
-                }
-                WatermarkStore.SaveIfMissing(original.Sha256, width, height, liveReference.Rgb);
-            }
-            else
-            {
-                byte[] cached = WatermarkStore.Load(original.Sha256, width, height);
-                if (cached != null)
-                {
-                    // The cache belongs to the original file, not to the current edit stage.
-                    // Validate it against this round's clean original before use; an earlier
-                    // bad cache must not veto every clean edit candidate.
-                    PixelDiff cachedDiff = PixelMath.ComputeDiff(cleanBase.Rgb, cached, width, height);
-                    if (WatermarkCleaner.IsWatermarkDifference(cachedDiff))
-                    {
-                        reference = new ImageVariant();
-                        reference.Hash = PixelMath.Sha256Hex(cached);
-                        reference.Format = "cached";
-                        reference.Rgb = cached;
-                        reference.OriginalError = double.MaxValue;
-                        watermarkSource = "cache";
-                    }
-                    else
-                    {
-                        WatermarkStore.Delete(original.Sha256, width, height);
-                        fallbackInfo = "已忽略并移除与当前原图不一致的 D 缓存；";
-                    }
-                }
-            }
-
-            WatermarkModel model = null;
-            if (reference != null) model = WatermarkModel.Fit(cleanBase.Rgb, reference.Rgb);
-            foreach (ImageVariant v in variants)
-            {
-                if (v == cleanBase || v == reference) continue;
-                if (model != null)
-                {
-                    v.BeforeCorrelation = WatermarkCleaner.Correlation(v.Rgb, cleanBase.Rgb, reference.Rgb);
-                    byte[] cleaned = model.Invert(v.Rgb, cleanBase.Rgb, reference.Rgb);
-                    double after = WatermarkCleaner.Correlation(cleaned, cleanBase.Rgb, reference.Rgb);
-                    if (Math.Abs(after) < Math.Abs(v.BeforeCorrelation) - 0.02)
-                    {
-                        v.Rgb = cleaned;
-                        v.Hash = PixelMath.Sha256Hex(cleaned);
-                        v.Dewatermarked = true;
-                        v.OriginalError = original.MatchScore(PixelMath.PhotoSignature(cleaned, width, height));
-                    }
-                }
-            }
-
-            List<ImageVariant> eligible = new List<ImageVariant>();
-            if (reference != null)
-            {
-                foreach (ImageVariant v in variants)
-                {
-                    if (v == cleanBase || v == reference) continue;
-                    // A genuinely clean edit stage has no watermark correlation. A failed
-                    // inverse (correlation still high) must not be offered as clean output.
-                    if (v.Dewatermarked || Math.Abs(v.BeforeCorrelation) < 0.25) eligible.Add(v);
-                }
-            }
-            else
-            {
-                List<ImageVariant> ordered = new List<ImageVariant>(variants);
-                ordered.Sort(delegate(ImageVariant x, ImageVariant y)
-                {
-                    int byError = y.OriginalError.CompareTo(x.OriginalError);
-                    if (byError != 0) return byError;
-                    return y.MaxAddress.CompareTo(x.MaxAddress);
-                });
-
-                // The highest match-error generation is the recent edit. PixCake can
-                // retain several near-equal variants (clean/watermarked pairs or successive
-                // local retouches) at adjacent allocations. Process that whole recent
-                // generation with the precisely known watermark geometry, then use the
-                // highest buffer address to pick the newest variant in the generation.
-                const double recentTie = 0.10;
-                ImageVariant newest = null;
-                int cursor = 0;
-                while (cursor < ordered.Count && newest == null)
-                {
-                    while (cursor < ordered.Count && (ordered[cursor] == cleanBase || IsTorn(ordered[cursor], width, height))) cursor++;
-                    if (cursor >= ordered.Count) break;
-                    double tierTop = ordered[cursor].OriginalError;
-                    int end = cursor;
-                    while (end < ordered.Count && ordered[end].OriginalError >= tierTop - recentTie) end++;
-                    for (int i = cursor; i < end; i++)
-                    {
-                        ImageVariant v = ordered[i];
-                        if (v == cleanBase || IsTorn(v, width, height)) continue;
-                        bool wasWatermarked;
-                        double watermarkCorrelation;
-                        string cleanInfo;
-                        byte[] processed = UniversalWatermarkFallback.TryCleanWithKnownTransform(v.Rgb, cleanBase.Rgb,
-                            width, height, out wasWatermarked, out watermarkCorrelation, out cleanInfo);
-                        if (processed == null) continue;
-                        if (wasWatermarked)
-                        {
-                            v.Rgb = processed;
-                            v.Hash = PixelMath.Sha256Hex(processed);
-                            v.Dewatermarked = true;
-                            v.OriginalError = original.MatchScore(PixelMath.PhotoSignature(processed, width, height));
-                        }
-                        else v.Dewatermarked = false;
-                        if (newest == null || v.MaxAddress > newest.MaxAddress) newest = v;
-                    }
-                    // If this whole error tier failed its watermark checks, keep trying lower
-                    // error candidates instead of falling through to a guessed cleanup.
-                    cursor = end;
-                }
-                if (newest != null)
-                {
-                    watermarkSource = newest.Dewatermarked ? "template" : "none";
-                    eligible.Add(newest);
-                }
-                else
-                {
-                    // No precise geometry: allow the universal template to register from
-                    // unchanged pixels. If it cannot prove the watermark, wait rather than
-                    // applying a legacy black-box mask that may keep or invent artifacts.
-                    ImageVariant genericCandidate = null;
-                    foreach (ImageVariant v in ordered)
-                    {
-                        if (v == cleanBase) continue;
-                        if (IsTorn(v, width, height)) continue;
-                        genericCandidate = v;
-                        break;
-                    }
-                    if (genericCandidate != null)
-                    {
-                        string info;
-                        byte[] generic = UniversalWatermarkFallback.TryRemove(genericCandidate.Rgb, cleanBase.Rgb, width, height, out info);
-                        if (generic == null) fallbackInfo = info;
-                        else
-                        {
-                            watermarkSource = "template";
-                            genericCandidate.Rgb = generic;
-                            genericCandidate.Hash = PixelMath.Sha256Hex(generic);
-                            genericCandidate.Dewatermarked = true;
-                            genericCandidate.OriginalError = original.MatchScore(PixelMath.PhotoSignature(generic, width, height));
-                            eligible.Add(genericCandidate);
-                        }
-                    }
-                }
-            }
-
-            if (eligible.Count == 0)
-            {
-                ScanOutcome stuck = new ScanOutcome();
-                stuck.FoundOriginal = true;
-                stuck.Summary = reference == null
-                    ? "已找到编辑候选，但自动去水印未通过：" + fallbackInfo
-                    : "已找到候选，但没有任何版本通过水印还原校验；继续检测中...";
-                return stuck;
-            }
-
-            eligible.Sort(delegate(ImageVariant x, ImageVariant y)
-            {
-                int byError = y.OriginalError.CompareTo(x.OriginalError);
-                if (byError != 0) return byError;
-                return y.MaxAddress.CompareTo(x.MaxAddress);
-            });
-            ImageVariant chosen = null;
-            foreach (ImageVariant v in eligible)
-            {
-                if (IsTorn(v, width, height)) continue;
-                chosen = v;
-                break;
-            }
-            if (chosen == null)
-            {
-                ScanOutcome incomplete = new ScanOutcome();
-                incomplete.FoundOriginal = true;
-                incomplete.Summary = "找到的编辑帧出现大面积黑带/横向撕裂，尚未渲染完整；继续检测中...";
-                return incomplete;
-            }
-            chosen.Addresses.Sort();
-            ScannedImage image = new ScannedImage();
-            image.Rgb = chosen.Rgb;
-            image.Width = width; image.Height = height;
-            image.Sha256 = PixelMath.Sha256Hex(chosen.Rgb);
-            image.Format = chosen.Format;
-            List<string> addresses = new List<string>();
-            foreach (ulong address in chosen.Addresses) addresses.Add("0x" + address.ToString("X", CultureInfo.InvariantCulture));
-            image.Addresses = addresses.ToArray();
-            image.OriginalErrorPercent = chosen.OriginalError * 100.0 / 255.0;
-            image.WatermarkRemoved = chosen.Dewatermarked;
-            image.WatermarkSource = chosen.Dewatermarked ? (watermarkSource ?? "none") : "none";
-
-            ScanOutcome outcome = new ScanOutcome();
-            outcome.Edited = true;
-            outcome.FoundOriginal = true;
-            outcome.Image = image;
-            outcome.Summary = chosen.Dewatermarked
-                ? "已提取编辑版本并去除水印（" + image.WatermarkSource + "，原图误差 " + image.OriginalErrorPercent.ToString("F2", CultureInfo.InvariantCulture) + "%）。"
-                : "已提取无预览水印的编辑缓存（原图误差 " + image.OriginalErrorPercent.ToString("F2", CultureInfo.InvariantCulture) + "%）。";
-            return outcome;
-        }
-
-        /// <summary>
-        /// With the runtime hook active, PixCake's preview buffers no longer contain
-        /// a watermark. Do not apply any in-process removal. Pick the newest complete
-        /// edited buffer by its allocation address; the original preview (near-zero
-        /// signature error) is excluded from the edited candidates.
-        /// </summary>
-        private static ScanOutcome AnalyzeHookClean(List<ImageVariant> variants, ImageVariant cleanBase, int width, int height, OriginalImage original)
-        {
             bool cleanBaseIsOriginal = cleanBase.OriginalError * 100.0 / 255.0 < 0.5;
             ImageVariant chosen = null;
             foreach (ImageVariant variant in variants)
@@ -926,13 +698,11 @@ namespace PixCakeMemExport
             foreach (ulong address in chosen.Addresses) addresses.Add("0x" + address.ToString("X", CultureInfo.InvariantCulture));
             image.Addresses = addresses.ToArray();
             image.OriginalErrorPercent = chosen.OriginalError * 100.0 / 255.0;
-            image.WatermarkRemoved = false;
-            image.WatermarkSource = "hook";
             ScanOutcome outcome = new ScanOutcome();
             outcome.Edited = true;
             outcome.FoundOriginal = true;
             outcome.Image = image;
-            outcome.Summary = "已提取 Hook 后的最新完整编辑缓存（PixCake 原生 Hook 生效，内存中无预览水印，原图误差 "
+            outcome.Summary = "已提取最新完整编辑缓存（原图误差 "
                 + image.OriginalErrorPercent.ToString("F2", CultureInfo.InvariantCulture) + "%）。";
             return outcome;
         }
@@ -948,8 +718,6 @@ namespace PixCakeMemExport
             foreach (ulong address in cleanBase.Addresses) addresses.Add("0x" + address.ToString("X", CultureInfo.InvariantCulture));
             image.Addresses = addresses.ToArray();
             image.OriginalErrorPercent = cleanBase.OriginalError * 100.0 / 255.0;
-            image.WatermarkRemoved = false;
-            image.WatermarkSource = "none";
             ScanOutcome outcome = new ScanOutcome();
             outcome.Edited = false;
             outcome.FoundOriginal = true;

@@ -13,8 +13,8 @@ using System.Windows.Forms;
 [assembly: AssemblyTitle("PixCakeMemExport")]
 [assembly: AssemblyDescription("PixCake memory image extraction UI")]
 [assembly: AssemblyProduct("PixCakeMemExport")]
-[assembly: AssemblyVersion("3.2.7.0")]
-[assembly: AssemblyFileVersion("3.2.7.0")]
+[assembly: AssemblyVersion("3.2.8.0")]
+[assembly: AssemblyFileVersion("3.2.8.0")]
 
 namespace PixCakeMemExport
 {
@@ -128,7 +128,6 @@ namespace PixCakeMemExport
         private string lastLogSnapshotKey = "";
         private string lastLoggedArtifactSha = "";
         private bool bannerOverride;
-        private volatile bool standaloneBusy;
         private bool hookBusy;
         private DateTime lastHookRefreshUtc = DateTime.MinValue;
         private string lastHookLogText = "";
@@ -142,7 +141,6 @@ namespace PixCakeMemExport
         private Button btnScan;
         private Button btnInjectHook;
         private Button btnUnloadHook;
-        private Button btnDewatermark;
         private Button btnSave;
         private Button btnLog;
         private PictureBox originalPreviewBox;
@@ -238,8 +236,6 @@ namespace PixCakeMemExport
             btnInjectHook.Click += new EventHandler(InjectHookClick);
             btnUnloadHook = MakeButton("卸载HOOK");
             btnUnloadHook.Click += new EventHandler(UnloadHookClick);
-            btnDewatermark = MakeButton("备用去水印");
-            btnDewatermark.Click += new EventHandler(DewatermarkClick);
             btnSave = MakeButton("保存 PNG...");
             btnSave.Click += new EventHandler(SaveClick);
             btnLog = MakeButton("导出日志");
@@ -249,7 +245,6 @@ namespace PixCakeMemExport
             actions.Controls.Add(btnScan);
             actions.Controls.Add(btnInjectHook);
             actions.Controls.Add(btnUnloadHook);
-            actions.Controls.Add(btnDewatermark);
             actions.Controls.Add(btnSave);
             actions.Controls.Add(btnLog);
 
@@ -640,134 +635,6 @@ namespace PixCakeMemExport
             }
         }
 
-        private void DewatermarkClick(object sender, EventArgs e)
-        {
-            string path = txtOriginal.Text.Trim();
-            if (path.Length == 0)
-            {
-                MessageBox.Show(this, "请先选择或拖入原图。", Text, MessageBoxButtons.OK, MessageBoxIcon.Information);
-                return;
-            }
-            if (standaloneBusy) return;
-            if (session != null)
-            {
-                MessageBox.Show(this, "请先停止内存扫描或监控，再进行原图去水印。", Text, MessageBoxButtons.OK, MessageBoxIcon.Information);
-                return;
-            }
-            if (!File.Exists(path))
-            {
-                MessageBox.Show(this, "找不到原图文件：" + path, Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
-                return;
-            }
-            standaloneBusy = true;
-            manualScanMode = false;
-            ClearResultPreview();
-            lblState.ForeColor = SystemColors.ControlText;
-            lblState.Text = "正在对原图去水印...";
-            bannerOverride = false;
-            lblDetails.Text = "原图：" + path;
-            lblMessage.Text = "正在按内存扫描相同的水印样式与 tint 检测并去除水印...";
-            lblError.Text = "";
-            SetProgress(0, "0%");
-            AppendLog("开始原图去水印：" + path);
-            UpdateControls();
-            System.Threading.ThreadPool.QueueUserWorkItem(delegate { DewatermarkWorker(path); });
-        }
-
-        private void DewatermarkWorker(string path)
-        {
-            try
-            {
-                int width, height;
-                byte[] rgb = PixelMath.LoadRgb24Oriented(path, out width, out height);
-                bool removed;
-                string info;
-                byte[] result = UniversalWatermarkFallback.TryRemoveBlind(rgb, width, height, out removed, out info);
-                if (result == null || result.Length != width * height * 3)
-                    throw new InvalidOperationException(string.IsNullOrEmpty(info) ? "去水印未返回结果。" : info);
-                ImageArtifact artifact = new ImageArtifact();
-                artifact.Png = PixelMath.EncodePng(result, width, height);
-                artifact.Width = width; artifact.Height = height;
-                artifact.Sha256 = PixelMath.Sha256Hex(result);
-                artifact.Format = removed ? "blind" : "original";
-                artifact.Addresses = new string[0];
-                artifact.OriginalErrorPercent = 0.0;
-                artifact.WatermarkRemoved = removed;
-                artifact.WatermarkSource = removed ? "blind" : "none";
-                artifact.CapturedUtc = DateTime.UtcNow;
-                try { BeginInvoke(new Action(delegate { ShowStandaloneResult(artifact, removed, info); })); } catch { }
-            }
-            catch (Exception error)
-            {
-                try { BeginInvoke(new Action(delegate { FinishStandaloneError(error.Message); })); } catch { }
-            }
-        }
-
-        private void ShowStandaloneResult(ImageArtifact artifact, bool removed, string info)
-        {
-            if (IsDisposed || Disposing) return;
-            try
-            {
-                using (MemoryStream stream = new MemoryStream(artifact.Png))
-                using (Image decoded = Image.FromStream(stream))
-                {
-                    Image next = new Bitmap(decoded);
-                    Image old = resultPreviewBox.Image;
-                    resultPreviewBox.Image = next;
-                    if (old != null) old.Dispose();
-                }
-                lastArtifact = artifact;
-                lastShownSha = artifact.Sha256;
-                lastLoggedArtifactSha = artifact.Sha256;
-                lastLogSnapshotKey = "";
-                string shortSha = artifact.Sha256.Substring(0, Math.Min(16, artifact.Sha256.Length));
-                if (removed)
-                {
-                    lblState.Text = "原图去水印完成";
-                    lblState.ForeColor = SystemColors.ControlText;
-                    lblMessage.Text = info;
-                    lblDetails.Text = string.Format("原图去水印 {0}×{1} | 水印：已去除 | 方式：与内存扫描相同样式/tint | SHA-256：{2}...",
-                        artifact.Width, artifact.Height, shortSha);
-                }
-                else
-                {
-                    lblState.Text = "未检测到可去除的水印（结果图显示原图）";
-                    lblState.ForeColor = Color.DarkOrange;
-                    lblMessage.Text = info;
-                    lblDetails.Text = string.Format("原图 {0}×{1} | 未检测到受支持的水印 | SHA-256：{2}...",
-                        artifact.Width, artifact.Height, shortSha);
-                }
-                bannerOverride = false;
-                lblError.Text = "";
-                SetProgress(100, "100%");
-                AppendLog(string.Format("原图去水印{0}：{1}×{2} | SHA-256={3} | {4}", removed ? "完成" : "未检测到水印",
-                    artifact.Width, artifact.Height, artifact.Sha256, info));
-            }
-            catch (Exception error)
-            {
-                FinishStandaloneError("展示结果失败：" + error.Message);
-                return;
-            }
-            finally
-            {
-                standaloneBusy = false;
-                UpdateControls();
-            }
-        }
-
-        private void FinishStandaloneError(string message)
-        {
-            if (IsDisposed || Disposing) return;
-            standaloneBusy = false;
-            bannerOverride = false;
-            lblState.Text = "原图去水印失败";
-            lblState.ForeColor = Color.Firebrick;
-            lblMessage.Text = "";
-            lblError.ForeColor = Color.Firebrick;
-            lblError.Text = message;
-            AppendLog("原图去水印失败：" + message);
-            UpdateControls();
-        }
         private void StopClick(object sender, EventArgs e)
         {
             bool wasManual = manualScanMode;
@@ -1022,7 +889,7 @@ namespace PixCakeMemExport
                 }
                 else
                 {
-                    if (state == "ready") lblState.Text = "已获取无水印编辑图（持续监控中）";
+                    if (state == "ready") lblState.Text = "已获取最新编辑图（持续监控中）";
                     else if (state == "waiting") lblState.Text = "等待 PixCake 编辑版本...";
                     else if (state == "error") lblState.Text = "连接异常，自动重试中...";
                     else lblState.Text = state;
@@ -1069,12 +936,9 @@ namespace PixCakeMemExport
                     lastArtifact = artifact; lastShownSha = artifact.Sha256;
                     resultPreviewBox.Invalidate();
                 }
-                string watermarkState = artifact.WatermarkSource == "hook"
-                    ? "无（Hook 已生效）"
-                    : (artifact.WatermarkRemoved ? "已去除" : (artifact.WatermarkSource == "none" ? "无" : "未确认"));
-                lblDetails.Text = string.Format("预览 {0}×{1} | 水印：{2} | 方式：{3} | 原图误差：{4:F2}% | SHA-256：{5}...",
-                    artifact.Width, artifact.Height, watermarkState, SourceText(artifact.WatermarkSource),
-                    artifact.OriginalErrorPercent, artifact.Sha256.Substring(0, Math.Min(16, artifact.Sha256.Length)));
+                lblDetails.Text = string.Format("预览 {0}×{1} | 原图误差：{2:F2}% | SHA-256：{3}...",
+                    artifact.Width, artifact.Height, artifact.OriginalErrorPercent,
+                    artifact.Sha256.Substring(0, Math.Min(16, artifact.Sha256.Length)));
                 if (effectiveThresholdPercent > (double)numThreshold.Value + 0.05)
                     lblDetails.Text += " | 自动阈值：" + effectiveThresholdPercent.ToString("0.0") + "%";
                 if (artifact.Sha256 != lastLoggedArtifactSha)
@@ -1082,7 +946,7 @@ namespace PixCakeMemExport
                     lastLoggedArtifactSha = artifact.Sha256;
                     StringBuilder addresses = new StringBuilder();
                     if (artifact.Addresses != null) foreach (string address in artifact.Addresses) addresses.Append(address).Append(' ');
-                    AppendLog(string.Format("显示结果：{0}×{1} | SHA-256={2} | 格式={3} | 地址={4}| 原图误差={5:F2}% | 水印已去除={6} | 方式={7} | PNG字节={8} | 抓取时间={9:o}", artifact.Width, artifact.Height, artifact.Sha256, artifact.Format, addresses.ToString(), artifact.OriginalErrorPercent, artifact.WatermarkRemoved, artifact.WatermarkSource, artifact.Png == null ? 0 : artifact.Png.Length, artifact.CapturedUtc));
+                    AppendLog(string.Format("显示结果：{0}×{1} | SHA-256={2} | 格式={3} | 地址={4}| 原图误差={5:F2}% | PNG字节={6} | 抓取时间={7:o}", artifact.Width, artifact.Height, artifact.Sha256, artifact.Format, addresses.ToString(), artifact.OriginalErrorPercent, artifact.Png == null ? 0 : artifact.Png.Length, artifact.CapturedUtc));
                 }
                 if (manualScanMode && completed) FinishManualScan();
                 else UpdateControls();
@@ -1110,16 +974,6 @@ namespace PixCakeMemExport
             if (!hasResult) lblDetails.Text = "本次扫描未提取到可用图片。";
             AppendLog(hasResult ? "单次内存扫描完成，显示结果。" : "单次内存扫描完成，未找到可用结果。");
             UpdateControls();
-        }
-
-        private static string SourceText(string source)
-        {
-            if (source == "live") return "内存 A/D 实时反算";
-            if (source == "cache") return "已缓存 D 参照";
-            if (source == "template") return "任意尺寸通用模板";
-            if (source == "blind") return "原图盲去水印";
-            if (source == "hook") return "PixCake 原生预览 Hook";
-            return "内存本身干净";
         }
 
         private void ExportLogClick(object sender, EventArgs e)
@@ -1281,11 +1135,10 @@ namespace PixCakeMemExport
         {
             bool active = session != null;
             bool hasOriginal = txtOriginal.Text.Trim().Length > 0;
-            bool busy = standaloneBusy;
+            bool busy = hookBusy;
             btnStart.Enabled = !active && hasOriginal && !busy;
             btnStop.Enabled = active;
             btnScan.Enabled = !active && hasOriginal && !busy;
-            btnDewatermark.Enabled = !active && hasOriginal && !busy;
             btnInjectHook.Enabled = !busy && !hookBusy;
             btnUnloadHook.Enabled = !busy && !hookBusy;
             btnLog.Enabled = true;
@@ -1300,8 +1153,8 @@ namespace PixCakeMemExport
             PictureBox box = sender as PictureBox;
             if (box == null || box.Image != null) return;
             string text = box == originalPreviewBox
-                ? "选择或拖入原图后，这里显示原图预览\n\n加载后可点击“内存扫描”“备用去水印”或“开始监控”"
-                : "等待内存中的最新编辑图，或备用去水印结果...\n\nHook 不可用时可用“备用去水印”处理原图";
+                ? "选择或拖入原图后，这里显示原图预览\n\n加载后可点击“内存扫描”或“开始监控”"
+                : "等待内存中的最新编辑图...\n\n请先按正确顺序打开 PixCake 并注入 HOOK，再开始内存扫描/监控。";
             TextRenderer.DrawText(e.Graphics, text, box.Font, box.ClientRectangle,
                 Color.Gainsboro, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.WordBreak);
         }

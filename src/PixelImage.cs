@@ -19,7 +19,6 @@ namespace PixCakeMemExport
         public const int SigW = 48;
         public const int SigH = 36;
         public string FilePath;
-        public string Sha256;
         public int Width;
         public int Height;
         public float[] Signature;
@@ -64,9 +63,6 @@ namespace PixCakeMemExport
                     image.Signature = MakeSignature(oriented);
                 }
             }
-            using (FileStream fs = File.OpenRead(path))
-            using (SHA256 sha = SHA256.Create())
-                image.Sha256 = BitConverter.ToString(sha.ComputeHash(fs)).Replace("-", "").ToLowerInvariant();
             return image;
         }
 
@@ -97,14 +93,6 @@ namespace PixCakeMemExport
                 return signature;
             }
             finally { bmp.UnlockBits(bd); }
-        }
-
-        public double MatchScore(float[] candidate)
-        {
-            if (candidate == null || Signature == null || candidate.Length != Signature.Length) return double.MaxValue;
-            double sum = 0;
-            for (int i = 0; i < Signature.Length; i++) sum += Math.Abs(Signature[i] - candidate[i]);
-            return sum / Signature.Length;
         }
 
         public PreviewSize InferPreviewSize()
@@ -139,21 +127,6 @@ namespace PixCakeMemExport
         {
             Name = name; Bpp = bpp; R = r; G = g; B = b;
         }
-    }
-
-    public sealed class PixelDiff
-    {
-        public int CountAny;
-        public int CountGt2;
-        public int MaxDiff;
-        public int MinX = int.MaxValue;
-        public int MinY = int.MaxValue;
-        public int MaxX = -1;
-        public int MaxY = -1;
-        public double FracGt2;
-        public double CovX;
-        public double CovY;
-        public bool HasAny { get { return CountAny > 0; } }
     }
 
     public static class PixelMath
@@ -193,70 +166,6 @@ namespace PixCakeMemExport
             return rgb;
         }
 
-        public static float[] PhotoSignature(byte[] rgb, int width, int height)
-        {
-            float[] signature = new float[OriginalImage.SigW * OriginalImage.SigH * 3];
-            int index = 0;
-            for (int yy = 0; yy < OriginalImage.SigH; yy++)
-            {
-                int y = (int)(((long)yy * height + height / 2) / OriginalImage.SigH);
-                if (y >= height) y = height - 1;
-                for (int xx = 0; xx < OriginalImage.SigW; xx++)
-                {
-                    int x = (int)(((long)xx * width + width / 2) / OriginalImage.SigW);
-                    if (x >= width) x = width - 1;
-                    int offset = (y * width + x) * 3;
-                    signature[index++] = rgb[offset];
-                    signature[index++] = rgb[offset + 1];
-                    signature[index++] = rgb[offset + 2];
-                }
-            }
-            return signature;
-        }
-
-        public static PixelDiff ComputeDiff(byte[] a, byte[] b, int width, int height)
-        {
-            PixelDiff d = new PixelDiff();
-            int pixels = checked(width * height);
-            int oa = 0, ob = 0;
-            for (int p = 0; p < pixels; p++, oa += 3, ob += 3)
-            {
-                int ar = a[oa], ag = a[oa + 1], ab = a[oa + 2];
-                int br = b[ob], bg = b[ob + 1], bb = b[ob + 2];
-                if (ar == br && ag == bg && ab == bb) continue;
-                int dr = Math.Abs(ar - br), dg = Math.Abs(ag - bg), db = Math.Abs(ab - bb);
-                int max = Math.Max(dr, Math.Max(dg, db));
-                d.CountAny++;
-                if (max > 2) d.CountGt2++;
-                if (max > d.MaxDiff) d.MaxDiff = max;
-                if (max > 2)
-                {
-                    int x = p % width, y = p / width;
-                    if (x < d.MinX) d.MinX = x; if (x > d.MaxX) d.MaxX = x;
-                    if (y < d.MinY) d.MinY = y; if (y > d.MaxY) d.MaxY = y;
-                }
-            }
-            if (d.CountGt2 == 0 && d.CountAny > 0)
-            {
-                d.MinX = int.MaxValue; d.MinY = int.MaxValue; d.MaxX = -1; d.MaxY = -1;
-                oa = 0; ob = 0;
-                for (int p = 0; p < pixels; p++, oa += 3, ob += 3)
-                {
-                    if (a[oa] == b[ob] && a[oa + 1] == b[ob + 1] && a[oa + 2] == b[ob + 2]) continue;
-                    int x = p % width, y = p / width;
-                    if (x < d.MinX) d.MinX = x; if (x > d.MaxX) d.MaxX = x;
-                    if (y < d.MinY) d.MinY = y; if (y > d.MaxY) d.MaxY = y;
-                }
-            }
-            d.FracGt2 = (double)d.CountGt2 / pixels;
-            if (d.HasAny)
-            {
-                d.CovX = (double)(d.MaxX - d.MinX + 1) / width;
-                d.CovY = (double)(d.MaxY - d.MinY + 1) / height;
-            }
-            return d;
-        }
-
         public static Bitmap ToBitmap(byte[] rgb, int width, int height)
         {
             Bitmap bmp = new Bitmap(width, height, PixelFormat.Format24bppRgb);
@@ -293,82 +202,5 @@ namespace PixCakeMemExport
             }
         }
 
-        public static byte[] LoadRgb24(string path, out int width, out int height)
-        {
-            using (Bitmap loaded = new Bitmap(path))
-                return LoadRgb24FromBitmap(loaded, out width, out height);
-        }
-
-        public static byte[] LoadRgb24Oriented(string path, out int width, out int height)
-        {
-            using (Bitmap loaded = new Bitmap(path))
-            {
-                int orientation = 1;
-                try
-                {
-                    foreach (PropertyItem item in loaded.PropertyItems)
-                    {
-                        if (item.Id == 0x0112 && item.Value != null && item.Value.Length >= 2)
-                        {
-                            orientation = BitConverter.ToUInt16(item.Value, 0);
-                            break;
-                        }
-                    }
-                }
-                catch { }
-                using (Bitmap oriented = new Bitmap(loaded.Width, loaded.Height, PixelFormat.Format24bppRgb))
-                {
-                    using (Graphics g = Graphics.FromImage(oriented))
-                        g.DrawImage(loaded, new Rectangle(0, 0, loaded.Width, loaded.Height));
-                    RotateFlipType flip = RotateFlipType.RotateNoneFlipNone;
-                    if (orientation == 2) flip = RotateFlipType.RotateNoneFlipX;
-                    else if (orientation == 3) flip = RotateFlipType.Rotate180FlipNone;
-                    else if (orientation == 4) flip = RotateFlipType.Rotate180FlipX;
-                    else if (orientation == 5) flip = RotateFlipType.Rotate90FlipX;
-                    else if (orientation == 6) flip = RotateFlipType.Rotate90FlipNone;
-                    else if (orientation == 7) flip = RotateFlipType.Rotate270FlipX;
-                    else if (orientation == 8) flip = RotateFlipType.Rotate270FlipNone;
-                    if (flip != RotateFlipType.RotateNoneFlipNone) oriented.RotateFlip(flip);
-                    return LoadRgb24FromBitmap(oriented, out width, out height);
-                }
-            }
-        }
-
-        public static byte[] LoadRgb24(Stream stream, out int width, out int height)
-        {
-            using (Bitmap loaded = new Bitmap(stream))
-                return LoadRgb24FromBitmap(loaded, out width, out height);
-        }
-
-        private static byte[] LoadRgb24FromBitmap(Bitmap loaded, out int width, out int height)
-        {
-            width = loaded.Width;
-            height = loaded.Height;
-            using (Bitmap bmp = new Bitmap(width, height, PixelFormat.Format24bppRgb))
-            {
-                using (Graphics g = Graphics.FromImage(bmp))
-                    g.DrawImage(loaded, new Rectangle(0, 0, width, height));
-                BitmapData bd = bmp.LockBits(new Rectangle(0, 0, width, height), ImageLockMode.ReadOnly, PixelFormat.Format24bppRgb);
-                try
-                {
-                    byte[] data = new byte[bd.Stride * height];
-                    Marshal.Copy(bd.Scan0, data, 0, data.Length);
-                    byte[] rgb = new byte[checked(width * height * 3)];
-                    for (int y = 0; y < height; y++)
-                    {
-                        int si = y * bd.Stride;
-                        int di = y * width * 3;
-                        for (int x = 0; x < width; x++)
-                        {
-                            rgb[di + x * 3] = data[si + x * 3 + 2];
-                            rgb[di + x * 3 + 1] = data[si + x * 3 + 1];
-                            rgb[di + x * 3 + 2] = data[si + x * 3];
-                        }
-                    }
-                    return rgb;
-                }
-                finally { bmp.UnlockBits(bd); }
-            }
-        }
     }
 }

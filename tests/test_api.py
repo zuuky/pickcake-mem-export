@@ -83,7 +83,6 @@ def main():
     ap.add_argument('--spawn', action='store_true', help='start PixCakeMemExport.Api.exe on a free localhost port')
     ap.add_argument('--exe', default=None, help='API executable used with --spawn (defaults to repository root)')
     ap.add_argument('--interval-ms', type=int, default=500)
-    ap.add_argument('--templates', default=None, help='override the watermark reference cache directory')
     args = ap.parse_args()
     base = args.base.rstrip('/')
     proc = None
@@ -98,11 +97,9 @@ def main():
             if not exe.is_file():
                 raise RuntimeError('missing built exe: ' + str(exe))
             cmd = [str(exe), '--listen', base + '/']
-            if args.templates:
-                cmd.extend(['--templates', args.templates])
             proc = subprocess.Popen(cmd, cwd=str(exe.parent), stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         health = wait_health(base)
-        check(health.get('ok') is True and health.get('version') == '3.2.7', 'health endpoint')
+        check(health.get('ok') is True and health.get('version') == '3.2.8', 'health endpoint')
         status, _, body = call(base, 'GET', '/')
         check(status == 200 and 'endpoints' in as_json(body), 'root endpoint')
         status, _, body = call(base, 'GET', '/not-found')

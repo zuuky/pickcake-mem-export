@@ -220,7 +220,7 @@ namespace PixCakeMemExport
                 {
                     long offset; string error;
                     if (!FindBlendOffset(handle, baseAddress, moduleSize, out offset, out error))
-                        return CacheTarget(pid, startTicks, 0, version, error + "（仅支持包含已验证 Blend 特征的 PixCake 10.0.5.x；其它版本请使用旧版水印反算回退）。");
+                        return CacheTarget(pid, startTicks, 0, version, error + "（仅支持包含已验证 Blend 特征的 PixCake 10.0.5.x；其它版本不会修改）。");
                     return CacheTarget(pid, startTicks, baseAddress + offset, version, null);
                 }
                 finally { CloseHandle(handle); }

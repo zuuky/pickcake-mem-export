@@ -5,17 +5,16 @@ using System.Text;
 using System.Threading;
 
 [assembly: AssemblyTitle("PixCakeMemExport API")]
-[assembly: AssemblyDescription("Local HTTP API for extracting edited PixCake preview caches from memory without the preview watermark")]
+[assembly: AssemblyDescription("Local HTTP API for extracting edited PixCake preview caches from memory")]
 [assembly: AssemblyProduct("PixCakeMemExport")]
-[assembly: AssemblyVersion("3.2.7.0")]
-[assembly: AssemblyFileVersion("3.2.7.0")]
+[assembly: AssemblyVersion("3.2.8.0")]
+[assembly: AssemblyFileVersion("3.2.8.0")]
 
 namespace PixCakeMemExport
 {
     internal sealed class Options
     {
         public string Prefix = "http://127.0.0.1:5187/";
-        public string TemplatesDirectory;
         public string OriginalPath;
         public double ThresholdPercent = 15.0;
         public int IntervalMs = 2000;
@@ -35,7 +34,6 @@ namespace PixCakeMemExport
                 if (i + 1 >= args.Length) throw new ArgumentException("参数缺少值：" + name);
                 string value = args[++i];
                 if (name == "--listen") options.Prefix = value;
-                else if (name == "--templates") options.TemplatesDirectory = value;
                 else if (name == "--original") options.OriginalPath = value;
                 else if (name == "--threshold") { if (!double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out options.ThresholdPercent)) throw new ArgumentException("--threshold 必须是数字。"); }
                 else if (name == "--interval-ms") { if (!int.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out options.IntervalMs)) throw new ArgumentException("--interval-ms 必须是整数。"); }
@@ -59,11 +57,10 @@ namespace PixCakeMemExport
         {
             return string.Join(Environment.NewLine, new string[]
             {
-                "PixCakeMemExport API 3.2.7 — 从 PixCake 内存提取无水印编辑版预览",
+                "PixCakeMemExport API 3.2.8 — 从 PixCake 内存提取最新编辑版预览",
                 "",
                 "用法：PixCakeMemExport.Api.exe [选项]",
                 "  --listen URL          监听前缀，默认 http://127.0.0.1:5187/（仅推荐本地回环地址）",
-                "  --templates DIR       水印参照 D 的缓存目录，默认 <exe目录>\\watermark_templates",
                 "  --original PATH       启动后立即为这张原图创建一个监控会话",
                 "  --threshold N         原图匹配阈值百分比，默认 15，范围 0.1..100",
                 "  --interval-ms N       会话循环间隔毫秒，默认 2000，范围 200..60000",
@@ -98,18 +95,16 @@ namespace PixCakeMemExport
                 return 2;
             }
             if (options.Help) { Console.WriteLine(Options.HelpText()); return 0; }
-            if (options.Version) { Console.WriteLine("PixCakeMemExport API 3.2.7"); return 0; }
+            if (options.Version) { Console.WriteLine("PixCakeMemExport API 3.2.8"); return 0; }
 
-            if (!string.IsNullOrEmpty(options.TemplatesDirectory)) WatermarkStore.Configure(options.TemplatesDirectory);
             ExtractionManager manager = new ExtractionManager();
             ApiServer server = null;
             try
             {
                 server = new ApiServer(options.Prefix, manager);
                 server.Start();
-                Console.WriteLine("PixCakeMemExport API 3.2.7");
+                Console.WriteLine("PixCakeMemExport API 3.2.8");
                 Console.WriteLine("Listening: " + options.Prefix);
-                Console.WriteLine("Templates: " + WatermarkStore.TemplatesDirectory);
                 Console.WriteLine("Health: " + options.Prefix + "health");
 
                 if (!string.IsNullOrWhiteSpace(options.OriginalPath))

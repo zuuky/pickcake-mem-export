@@ -182,9 +182,6 @@ namespace PixCakeMemExport
         {
             if (string.IsNullOrEmpty(name)) return false;
             if (name.IndexOf("MemExport", StringComparison.OrdinalIgnoreCase) >= 0) return false;
-            // The standalone native hook helper is named PixCakeRuntimeHook.exe;
-            // it must never be mistaken for the target application or its window.
-            if (name.IndexOf("RuntimeHook", StringComparison.OrdinalIgnoreCase) >= 0) return false;
             return name.IndexOf("pixcake", StringComparison.OrdinalIgnoreCase) >= 0
                 || name.IndexOf("pickcake", StringComparison.OrdinalIgnoreCase) >= 0;
         }

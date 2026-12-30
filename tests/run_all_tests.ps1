@@ -21,7 +21,7 @@ if (-not $SkipLive) {
         & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $tests "build_api_for_tests.ps1")
         if ($LASTEXITCODE -ne 0) { throw "Test API build failed." }
         $env:PYTHONIOENCODING = "utf-8"
-        & python -X utf8 (Join-Path $tests "test_api.py") --spawn --exe (Join-Path $tests "bin\PixCakeMemExport.Api.exe") --templates (Join-Path $root "watermark_templates") --original $OriginalPath
+        & python -X utf8 (Join-Path $tests "test_api.py") --spawn --exe (Join-Path $tests "bin\PixCakeMemExport.Api.exe") --original $OriginalPath
         if ($LASTEXITCODE -ne 0) { throw "Live API tests failed." }
     }
 }
