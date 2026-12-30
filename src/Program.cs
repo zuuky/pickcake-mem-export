@@ -8,8 +8,8 @@ using System.Threading;
 [assembly: AssemblyTitle("PixCakeMemExport API")]
 [assembly: AssemblyDescription("Local HTTP API for extracting edited PixCake preview caches from memory")]
 [assembly: AssemblyProduct("PixCakeMemExport")]
-[assembly: AssemblyVersion("3.2.15.0")]
-[assembly: AssemblyFileVersion("3.2.15.0")]
+[assembly: AssemblyVersion("3.2.16.0")]
+[assembly: AssemblyFileVersion("3.2.16.0")]
 
 namespace PixCakeMemExport
 {
@@ -58,7 +58,7 @@ namespace PixCakeMemExport
         {
             return string.Join(Environment.NewLine, new string[]
             {
-                "PixCakeMemExport API 3.2.15 — 从 PixCake 内存提取最新编辑版预览",
+                "PixCakeMemExport API 3.2.16 — 从 PixCake 内存提取最新编辑版预览",
                 "",
                 "用法：PixCakeMemExport.Api.exe [选项]",
                 "  --listen URL          监听前缀，默认 http://127.0.0.1:5187/（仅推荐本地回环地址）",
@@ -96,7 +96,7 @@ namespace PixCakeMemExport
                 return 2;
             }
             if (options.Help) { Console.WriteLine(Options.HelpText()); return 0; }
-            if (options.Version) { Console.WriteLine("PixCakeMemExport API 3.2.15"); return 0; }
+            if (options.Version) { Console.WriteLine("PixCakeMemExport API 3.2.16"); return 0; }
 
             ExtractionManager manager = new ExtractionManager();
             ApiServer server = null;
@@ -104,7 +104,7 @@ namespace PixCakeMemExport
             {
                 server = new ApiServer(options.Prefix, manager);
                 server.Start();
-                Console.WriteLine("PixCakeMemExport API 3.2.15");
+                Console.WriteLine("PixCakeMemExport API 3.2.16");
                 Console.WriteLine("Listening: " + options.Prefix);
                 Console.WriteLine("Health: " + options.Prefix + "health");
 

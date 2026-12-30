@@ -779,7 +779,8 @@ namespace PixCakeMemExport
                 bool nearDuplicate = false;
                 foreach (ImageVariant kept in keptVariants)
                 {
-                    if (IsNearDuplicate(kept, variant, width, height)) { nearDuplicate = true; break; }
+                    if (variant.MaxAddress <= kept.MaxAddress
+                        && IsNearDuplicate(kept, variant, width, height)) { nearDuplicate = true; break; }
                 }
                 if (nearDuplicate) continue;
                 keptVariants.Add(variant);
@@ -789,18 +790,18 @@ namespace PixCakeMemExport
             return result;
         }
 
-        // Multiple buffers often hold successive copies of the same rendered effect.
-        // Collapse only frames that are essentially identical in pixel values: at most
-        // 8/255 at any single channel and a very small whole-image mean. Any local change
-        // larger than 8/255 is preserved, so a real retouch difference is never hidden.
+        // Multiple buffers often hold older near-identical copies of the same rendered
+        // effect. Merge only an older frame (address not above the kept representative)
+        // that is visually near-identical; a newer frame is always retained even if it is
+        // similar, so a subtle latest edit can never be merged away.
         private static bool IsNearDuplicate(ImageVariant a, ImageVariant b, int width, int height)
         {
             if (a == null || b == null || ReferenceEquals(a, b)) return false;
             if (a.Rgb == null || b.Rgb == null || a.Rgb.Length != b.Rgb.Length) return false;
             long pixels = (long)width * height;
             if (pixels <= 0 || a.Rgb.Length != pixels * 3) return false;
-            const int maxPerChannel = 8;
-            const double maxMeanMaxChannel = 1.5;
+            const int maxPerChannel = 48;
+            const double maxMeanMaxChannel = 0.75;
             long totalMax = 0;
             int offset = 0;
             for (long i = 0; i < pixels; i++, offset += 3)

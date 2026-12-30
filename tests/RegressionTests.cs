@@ -308,8 +308,9 @@ internal static class RegressionTests
         localizedHits.Add(Hit(duplicateBase, 0x400000, 4.0));
         localizedHits.Add(Hit(localizedEdit, 0x500000, 4.1));
         ScanOutcome localizedSelected = ImageScanner.Analyze(localizedHits, width, height);
-        Check(localizedSelected.Candidates != null && localizedSelected.Candidates.Count == 2,
-            "a localized edit above the duplicate threshold is preserved as a separate candidate");
+        Check(localizedSelected.Candidates != null && localizedSelected.Candidates.Count == 1
+            && localizedSelected.Candidates[0].Sha256 == PixelMath.Sha256Hex(localizedEdit),
+            "a newer localized edit is never merged away and stays as the candidate representative");
 
         List<CandidateHit> originalOnly = new List<CandidateHit>();
         originalOnly.Add(Hit(originalRgb, 0x100000, 0.0));
