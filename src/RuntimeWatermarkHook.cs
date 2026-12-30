@@ -42,7 +42,7 @@ namespace PixCakeMemExport
     }
 
     /// <summary>
-    /// Locates PixCake's two preview watermark draw entries from compiled instruction
+    /// Locates PixCake's preview watermark draw entries from compiled instruction
     /// signatures and installs one-byte entry hooks in the same process. The signature
     /// locators tolerate an already hooked entry byte, so repeated manual injections
     /// recognise the active hooks. No process id, install path, load base or fixed RVA
@@ -81,6 +81,23 @@ namespace PixCakeMemExport
             0xFF, 0xFF, 0xFF, 0x4C, 0x89, 0x8D
         };
 
+        // PixCake 10.0.5.x, RenderWcpu entry (the CPU preview grid/Logo overlay):
+        // push rbp; push r15; push r14; push r13; push r12; push rsi; push rdi; push rbx;
+        // sub rsp,0x1e8; lea rbp,[rsp+0x80]; movaps [rbp+0x150],xmm7; ...
+        // The 64-byte signature is unique in the main module. Only the first byte
+        // changes (0x55 -> 0xC3) when the hook is installed. Skipping this entry leaves
+        // the already composed CPU pixels untouched, so normal retouch results remain.
+        private static readonly byte[] RenderWcpuPreviewWatermarkSignature = new byte[]
+        {
+            0x55, 0x41, 0x57, 0x41, 0x56, 0x41, 0x54, 0x56, 0x57, 0x53,
+            0x48, 0x81, 0xEC, 0xE8, 0x01, 0x00, 0x00, 0x48, 0x8D, 0xAC,
+            0x24, 0x80, 0x00, 0x00, 0x00, 0x0F, 0x29, 0xBD, 0x50, 0x01,
+            0x00, 0x00, 0x0F, 0x29, 0xB5, 0x40, 0x01, 0x00, 0x00, 0x48,
+            0xC7, 0x85, 0x38, 0x01, 0x00, 0x00, 0xFE, 0xFF, 0xFF, 0xFF,
+            0x48, 0x89, 0xD7, 0x48, 0x89, 0xCE, 0x48, 0x8B, 0x01, 0x48,
+            0x8D, 0x95, 0xA0, 0x00, 0x00, 0x00
+        };
+
         private sealed class HookTargetDefinition
         {
             public string Name;
@@ -117,6 +134,12 @@ namespace PixCakeMemExport
                 Name = "GLFilterCustomizeWatermark::Blend",
                 HintRva = 0x0705B5A0L,
                 Signature = CustomizeWatermarkBlendSignature
+            },
+            new HookTargetDefinition
+            {
+                Name = "RenderWcpu（预览网格/Logo 水印）",
+                HintRva = 0x069A0D10L,
+                Signature = RenderWcpuPreviewWatermarkSignature
             }
         };
 
@@ -505,6 +528,11 @@ namespace PixCakeMemExport
         internal static bool IsCustomizeBlendSignature(byte[] bytes, int index)
         {
             return IsTargetSignature(Definitions[1], bytes, index);
+        }
+
+        internal static bool IsPreviewGridSignature(byte[] bytes, int index)
+        {
+            return IsTargetSignature(Definitions[2], bytes, index);
         }
     }
 }

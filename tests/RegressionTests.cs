@@ -56,7 +56,7 @@ internal static class RegressionTests
             0x48, 0x81, 0xEC, 0x90, 0x01, 0x00, 0x00, 0x48, 0x8D, 0xAC,
             0x24, 0x80, 0x00, 0x00, 0x00, 0x0F, 0x29, 0xBD
         };
-        byte[] probe = new byte[64];
+        byte[] probe = new byte[128];
         Array.Copy(blendSignature, 0, probe, 9, blendSignature.Length);
         Check(RuntimeWatermarkHook.IsBlendSignature(probe, 9), "Blend signature accepts the original 0x55 entry");
         probe[9] = 0xC3;
@@ -88,14 +88,40 @@ internal static class RegressionTests
         probe[11] = 0xC3; probe[12] = 0;
         Check(!RuntimeWatermarkHook.IsCustomizeBlendSignature(probe, 11),
             "customize-watermark signature rejects a mismatched body");
-        Check(RuntimeWatermarkHook.TargetCount == 2, "both watermark entries are registered for one process");
+
+        // The third entry is the preview grid/Logo renderer used by PixCake 10.0.5.
+        byte[] previewGridSignature = new byte[]
+        {
+            0x55, 0x41, 0x57, 0x41, 0x56, 0x41, 0x54, 0x56, 0x57, 0x53,
+            0x48, 0x81, 0xEC, 0xE8, 0x01, 0x00, 0x00, 0x48, 0x8D, 0xAC,
+            0x24, 0x80, 0x00, 0x00, 0x00, 0x0F, 0x29, 0xBD, 0x50, 0x01,
+            0x00, 0x00, 0x0F, 0x29, 0xB5, 0x40, 0x01, 0x00, 0x00, 0x48,
+            0xC7, 0x85, 0x38, 0x01, 0x00, 0x00, 0xFE, 0xFF, 0xFF, 0xFF,
+            0x48, 0x89, 0xD7, 0x48, 0x89, 0xCE, 0x48, 0x8B, 0x01, 0x48,
+            0x8D, 0x95, 0xA0, 0x00, 0x00, 0x00
+        };
+        Array.Clear(probe, 0, probe.Length);
+        Array.Copy(previewGridSignature, 0, probe, 17, previewGridSignature.Length);
+        Check(RuntimeWatermarkHook.IsPreviewGridSignature(probe, 17),
+            "preview-grid signature accepts the original 0x55 entry");
+        probe[17] = 0xC3;
+        Check(RuntimeWatermarkHook.IsPreviewGridSignature(probe, 17),
+            "preview-grid signature accepts the injected 0xC3 entry");
+        probe[17] = 0x90;
+        Check(!RuntimeWatermarkHook.IsPreviewGridSignature(probe, 17),
+            "preview-grid signature rejects an unexpected entry byte");
+        probe[17] = 0xC3; probe[18] = 0;
+        Check(!RuntimeWatermarkHook.IsPreviewGridSignature(probe, 17),
+            "preview-grid signature rejects a mismatched body");
+        Check(RuntimeWatermarkHook.TargetCount == 3, "all three watermark entries are registered for one process");
 
         HookProcessStatus partialHook = new HookProcessStatus();
         partialHook.State = "partial";
         partialHook.Targets.Add(new HookTargetStatus { State = "hooked" });
         partialHook.Targets.Add(new HookTargetStatus { State = "original" });
+        partialHook.Targets.Add(new HookTargetStatus { State = "original" });
         Check(!partialHook.Hooked && partialHook.AnyHooked && partialHook.HookedTargetCount == 1
-            && partialHook.TargetCount == 2, "a partially hooked process still requires automatic cleanup");
+            && partialHook.TargetCount == 3, "a partially hooked process still requires automatic cleanup");
 
         // Only the main PixCake executables should be accepted; helper processes must not be.
         Check(MemorySession.IsPixcakeProcessName("pixcake.exe") && MemorySession.IsPixcakeProcessName("pickcake.exe"),
