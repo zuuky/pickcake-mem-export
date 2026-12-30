@@ -13,8 +13,8 @@ using System.Windows.Forms;
 [assembly: AssemblyTitle("PixCakeMemExport")]
 [assembly: AssemblyDescription("PixCake memory image extraction UI")]
 [assembly: AssemblyProduct("PixCakeMemExport")]
-[assembly: AssemblyVersion("3.2.8.0")]
-[assembly: AssemblyFileVersion("3.2.8.0")]
+[assembly: AssemblyVersion("3.2.9.0")]
+[assembly: AssemblyFileVersion("3.2.9.0")]
 
 namespace PixCakeMemExport
 {
@@ -129,6 +129,7 @@ namespace PixCakeMemExport
         private string lastLoggedArtifactSha = "";
         private bool bannerOverride;
         private bool hookBusy;
+        private bool startupHookAttempted;
         private DateTime lastHookRefreshUtc = DateTime.MinValue;
         private string lastHookLogText = "";
 
@@ -155,7 +156,7 @@ namespace PixCakeMemExport
 
         public MainForm()
         {
-            Text = "PixCake 无水印图片提取 v" + Application.ProductVersion;
+            Text = "PixCake 编辑图提取 v" + Application.ProductVersion;
             StartPosition = FormStartPosition.CenterScreen;
             ClientSize = new Size(1240, 820);
             MinimumSize = new Size(1000, 700);
@@ -839,8 +840,80 @@ namespace PixCakeMemExport
         }
 
 
+        private void AutoInjectHookOnStartup()
+        {
+            try
+            {
+                List<HookProcessStatus> statuses = RuntimeWatermarkHook.GetPixCakeStatuses();
+                if (statuses.Count == 0)
+                {
+                    AppendLog("启动自动注入：PixCake 未运行，跳过自动注入。");
+                    return;
+                }
+                List<HookProcessStatus> targets = new List<HookProcessStatus>();
+                string unsupportedError = null;
+                foreach (HookProcessStatus status in statuses)
+                {
+                    if (status.State == "unsupported")
+                    {
+                        if (unsupportedError == null) unsupportedError = status.Error;
+                        continue;
+                    }
+                    targets.Add(status);
+                }
+                if (targets.Count == 0)
+                {
+                    AppendLog("启动自动注入：当前 PixCake 未通过特征检查，未注入。" + (unsupportedError ?? ""));
+                    return;
+                }
+                int succeeded = 0, failed = 0; string firstFailure = null;
+                foreach (HookProcessStatus target in targets)
+                {
+                    string message;
+                    if (RuntimeWatermarkHook.TryInstall(target.Pid, out message)) succeeded++;
+                    else
+                    {
+                        failed++;
+                        if (firstFailure == null) firstFailure = "PID " + target.Pid + "：" + message;
+                    }
+                }
+                lastHookRefreshUtc = DateTime.MinValue;
+                RefreshHookStatus();
+                if (failed == 0)
+                {
+                    lblError.Text = "";
+                    lblMessage.Text = "已自动注入 HOOK：" + succeeded + " 个正在运行的 PixCake 进程。关闭本程序时会自动卸载。";
+                    AppendLog(lblMessage.Text);
+                    if (session == null)
+                    {
+                        lblState.Text = "HOOK 已自动注入";
+                        lblState.ForeColor = Color.ForestGreen;
+                        bannerOverride = false;
+                    }
+                }
+                else
+                {
+                    lblMessage.Text = "启动自动注入 HOOK 失败：" + failed + "/" + targets.Count + " 个进程。";
+                    lblError.ForeColor = Color.Firebrick;
+                    lblError.Text = firstFailure ?? "未知错误";
+                    AppendLog(lblMessage.Text + " " + (firstFailure ?? ""));
+                }
+            }
+            catch (Exception error)
+            {
+                lblError.ForeColor = Color.Firebrick;
+                lblError.Text = error.Message;
+                AppendLog("启动自动注入 HOOK 异常：" + error.Message);
+            }
+        }
+
         private void PollTimerTick(object sender, EventArgs e)
         {
+            if (!startupHookAttempted)
+            {
+                startupHookAttempted = true;
+                AutoInjectHookOnStartup();
+            }
             RefreshHookStatus();
             if (session == null) return;
             try
@@ -1074,9 +1147,9 @@ namespace PixCakeMemExport
             if (lastArtifact == null || resultPreviewBox.Image == null) return;
             using (SaveFileDialog dialog = new SaveFileDialog())
             {
-                dialog.Title = "保存无水印图片";
+                dialog.Title = "保存编辑图";
                 dialog.Filter = "PNG 图片|*.png";
-                dialog.FileName = "PixCake_无水印_" + DateTime.Now.ToString("yyyyMMdd_HHmmss") + ".png";
+                dialog.FileName = "PixCake_编辑图_" + DateTime.Now.ToString("yyyyMMdd_HHmmss") + ".png";
                 dialog.OverwritePrompt = true;
                 if (dialog.ShowDialog(this) != DialogResult.OK) return;
                 try
@@ -1159,36 +1232,69 @@ namespace PixCakeMemExport
                 Color.Gainsboro, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.WordBreak);
         }
 
-        private void MainFormClosing(object sender, FormClosingEventArgs e)
+        private bool TryRestoreHooksBeforeExit(out string error)
         {
-            if (e.CloseReason == CloseReason.UserClosing && !hookBusy)
+            error = null;
+            try
             {
                 List<HookProcessStatus> hooked = new List<HookProcessStatus>();
-                try
+                foreach (HookProcessStatus status in RuntimeWatermarkHook.GetPixCakeStatuses())
+                    if (status.Hooked) hooked.Add(status);
+                if (hooked.Count == 0) return true;
+                string firstFailure = null;
+                foreach (HookProcessStatus status in hooked)
                 {
-                    foreach (HookProcessStatus status in RuntimeWatermarkHook.GetPixCakeStatuses())
-                        if (status.Hooked) hooked.Add(status);
-                }
-                catch { }
-                if (hooked.Count > 0)
-                {
-                    DialogResult choice = MessageBox.Show(this,
-                        "检测到 PixCake 仍处于 HOOK 注入状态。\n\n" +
-                        "选择“是”：卸载 HOOK 并恢复原始入口后退出；\n" +
-                        "选择“否”：保留 HOOK 直接退出；\n" +
-                        "选择“取消”：返回程序。\n\n" +
-                        "PixCake 带完整性自检，建议先卸载 HOOK。",
-                        "卸载 HOOK？", MessageBoxButtons.YesNoCancel, MessageBoxIcon.Question);
-                    if (choice == DialogResult.Cancel) { e.Cancel = true; return; }
-                    if (choice == DialogResult.Yes)
+                    string message;
+                    try
                     {
-                        foreach (HookProcessStatus status in hooked)
-                        {
-                            string message;
-                            try { RuntimeWatermarkHook.TryRestore(status.Pid, out message); } catch { }
-                        }
+                        if (!RuntimeWatermarkHook.TryRestore(status.Pid, out message) && firstFailure == null)
+                            firstFailure = "PID " + status.Pid + "：" + message;
+                    }
+                    catch (Exception restoreError)
+                    {
+                        if (firstFailure == null) firstFailure = "PID " + status.Pid + "：" + restoreError.Message;
                     }
                 }
+                List<HookProcessStatus> remaining = new List<HookProcessStatus>();
+                foreach (HookProcessStatus status in RuntimeWatermarkHook.GetPixCakeStatuses())
+                    if (status.Hooked) remaining.Add(status);
+                if (remaining.Count == 0) return true;
+                StringBuilder pids = new StringBuilder();
+                foreach (HookProcessStatus status in remaining)
+                {
+                    if (pids.Length > 0) pids.Append(", ");
+                    pids.Append(status.Pid);
+                }
+                error = "仍有 " + remaining.Count + " 个 PixCake 进程处于注入状态（PID " + pids.ToString() + "）。"
+                    + (firstFailure == null ? "" : firstFailure);
+                return false;
+            }
+            catch (Exception errorOnQuery)
+            {
+                error = errorOnQuery.Message;
+                return false;
+            }
+        }
+
+        private void MainFormClosing(object sender, FormClosingEventArgs e)
+        {
+            if (hookBusy)
+            {
+                e.Cancel = true;
+                lblError.ForeColor = Color.Firebrick;
+                lblError.Text = "HOOK 操作仍在进行，暂不退出。请稍候再关闭。";
+                return;
+            }
+            string restoreError;
+            if (!TryRestoreHooksBeforeExit(out restoreError))
+            {
+                e.Cancel = true;
+                lblError.ForeColor = Color.Firebrick;
+                lblError.Text = "自动卸载 HOOK 失败，程序未退出：" + restoreError;
+                lblMessage.Text = "请先点击“卸载HOOK”，确认 HOOK 状态为未注入后再关闭。";
+                AppendLog("关闭前自动卸载 HOOK 失败：" + restoreError);
+                UpdateControls();
+                return;
             }
             pollTimer.Stop();
             if (session != null)

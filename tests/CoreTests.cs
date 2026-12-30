@@ -81,6 +81,8 @@ internal static class CoreTests
             && MemorySession.IsPixcakeProcessName("pickcake.exe")
             && !MemorySession.IsPixcakeProcessName("PixCakeMemExport.exe")
             && !MemorySession.IsPixcakeProcessName("PixCakeMemExport.Api.exe")
+            && !MemorySession.IsPixcakeProcessName("pixcake-mcp.exe")
+            && !MemorySession.IsPixcakeProcessName("pix-worker.exe")
             && !MemorySession.IsPixcakeProcessName("notepad.exe"),
             "process matcher excludes this exporter and unrelated processes");
 

@@ -175,15 +175,17 @@ namespace PixCakeMemExport
         }
 
         /// <summary>
-        /// True only for the real PixCake executable family. A plain substring match
-        /// would otherwise also match PixCakeMemExport.exe (this tool) and its API.
+        /// True only for the main PixCake executable names. Substring matching would
+        /// also pick up helper processes such as pixcake-mcp.exe or this exporter.
         /// </summary>
         internal static bool IsPixcakeProcessName(string name)
         {
             if (string.IsNullOrEmpty(name)) return false;
-            if (name.IndexOf("MemExport", StringComparison.OrdinalIgnoreCase) >= 0) return false;
-            return name.IndexOf("pixcake", StringComparison.OrdinalIgnoreCase) >= 0
-                || name.IndexOf("pickcake", StringComparison.OrdinalIgnoreCase) >= 0;
+            string bare = Path.GetFileName(name.Trim());
+            if (bare.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
+                bare = bare.Substring(0, bare.Length - 4);
+            return bare.Equals("pixcake", StringComparison.OrdinalIgnoreCase)
+                || bare.Equals("pickcake", StringComparison.OrdinalIgnoreCase);
         }
 
         private static int[] GetProcessIdsFromSnapshotWhere(Func<string, bool> predicate)

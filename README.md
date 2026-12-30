@@ -2,18 +2,18 @@
 
 Windows 本地工具：读取正在运行的 **PixCake（像素蛋糕）** 主进程内存，按原图签名和完整帧检查匹配当前编辑后的最新预览，并保存为无损 PNG。
 
-预览去水印只通过**手动运行时 Hook**完成：先打开 PixCake，再在界面点击“注入HOOK”，PixCake 原生预览不再绘制水印；提取器直接读取内存中的最新完整编辑帧，**程序内不做任何去水印、模板反算或像素修复**。完成后点击“卸载HOOK”恢复。
+预览水印只通过**运行时 Hook**规避：先打开 PixCake，再打开本程序。如果打开本程序时 PixCake 进程已经存在，程序会自动注入 Hook，使 PixCake 原生预览不再绘制水印；提取器直接读取内存中的最新完整编辑帧，**程序内不做任何去水印、模板反算或像素修复**。关闭本程序时会自动卸载 Hook。
 
-> PixCake 带完整性自检。自动、后台或频繁重装 Hook 曾触发 `File corrupted! This program has been manipulated...` 并导致程序退出，因此本工具不再自动注入、不再常驻守护。请严格手动操作，并在结束前卸载 HOOK。
+> PixCake 带完整性自检。后台守护或频繁重装 Hook 曾触发 `File corrupted! This program has been manipulated...` 并导致程序退出，因此本工具**不常驻守护、不循环注入**：只在启动时自动注入一次，并在关闭本程序时强制自动卸载。
 
 验证环境：**PixCake 10.0.5.0（10.0.5-199）**。不升级 PixCake、不改安装目录文件；HOOK 只在当前进程内修改一个入口字节，可即时恢复。
 
 ## 当前版本
 
-- UI：`PixCakeMemExport.exe` 3.2.8.0
-- API（源码保留；当前 `build.ps1` 不生成）：`PixCakeMemExport.Api.exe` 3.2.8.0
+- UI：`PixCakeMemExport.exe` 3.2.9.0
+- API（源码保留；当前 `build.ps1` 不生成）：`PixCakeMemExport.Api.exe` 3.2.9.0
 
-界面标题为 `PixCake 无水印图片提取 v3.2.8.0`。
+界面标题为 `PixCake 编辑图提取 v3.2.9.0`。
 
 `build.ps1` 只编译 `PixCakeMemExport.exe`，**不会再编译或生成 `PixCakeRuntimeHook.exe`**。手动注入/卸载逻辑已内置在界面中。
 
@@ -25,17 +25,19 @@ Windows 本地工具：读取正在运行的 **PixCake（像素蛋糕）** 主�
 ```
 
 1. 先启动 PixCake，等主界面、当前照片和预览加载完成。
-2. 打开 `PixCakeMemExport.exe`。状态区显示“HOOK 状态：未注入（PixCake ...，原始入口）”。
-3. 点击“注入HOOK”。成功后显示绿色“HOOK 状态：已注入（PID ...）”。
+2. 打开 `PixCakeMemExport.exe`。**如果此时 `pixcake.exe` 已经存在，程序会自动注入 HOOK**，状态区显示绿色“HOOK 状态：已注入（PID ...）”。
+3. 如果打开本程序时 PixCake 尚未运行，程序不会自动注入；请先启动 PixCake，再点击“注入HOOK”。
 4. 选择/拖入当前照片对应的原图，点击“内存扫描”或“开始监控”。结果为最新完整编辑帧。
-5. 完成后点击“卸载HOOK”恢复原始入口，再关闭程序。关闭界面时若 HOOK 仍在注入状态，程序会询问是否先卸载。
+5. 关闭本程序时会自动卸载 HOOK。若卸载失败，程序会取消关闭、保持打开并显示原因，避免把注入状态留在 PixCake 中。
 
-不要先启动本工具或先注入 HOOK 再启动 PixCake；不要在后台持续注入。
+本程序只检查一次启动时的 PixCake 进程，不在后台等待后续启动的 PixCake。
 
 ## 界面功能
 
 ### HOOK 控制
 
+- **启动自动注入**：界面首次刷新时，如果已有受支持的 `pixcake.exe`，自动注入一次。已有 HOOK 时重复调用为幂等操作。
+- **关闭自动卸载**：关闭界面时会对所有已注入进程执行卸载并重新读取入口字节验证；仍有注入进程时取消关闭。
 - **注入HOOK**：在当前已启动的受支持 `pixcake.exe` 中定位 `GLFilterWaterMark::Blend`，将入口首字节从 `0x55` 改为 `0xC3`。没有运行中的 PixCake 时只提示，不写入。
 - **卸载HOOK**：将入口恢复为 `0x55`。PixCake 已关闭时也可以点击，此时提示“HOOK 已随进程退出，无需恢复”，不报错。
 - 状态区第一行显示 HOOK 状态：`已注入`、`未注入（原始入口）`、`未注入（PixCake 未运行）`、`不支持当前 PixCake` 或 `部分注入`。
@@ -58,7 +60,7 @@ Windows 本地工具：读取正在运行的 **PixCake（像素蛋糕）** 主�
 
 如果已注入 HOOK 且当前预览确实重新渲染过，输出通常不含预览水印；如果缓存是在注入前生成的，需切换图片或重新做一次微小编辑来刷新预览。**未注入 HOOK 时仍可扫描，但结果可能包含预览水印，本工具不会再在程序内去除。**
 
-## 手动注入实现
+## Hook 注入实现
 
 - 目标函数 `GLFilterWaterMark::Blend` 负责把水印纹理叠加到预览帧；当前版本的两个直接调用点都不使用其返回值。
 - 注入只把入口首字节 `0x55`（`push rbp`）改成 `0xC3`（`ret`），函数被调用时直接返回。
@@ -80,11 +82,11 @@ powershell -File .\tests\build_api_for_tests.ps1
 .\tests\bin\PixCakeMemExport.Api.exe --listen http://127.0.0.1:5187/
 ```
 
-API 不自动注入 HOOK。需要无预览水印的内存路径时，先在界面手动注入。
+API 进程本身不自动注入 HOOK；需要 Hook 路径时，先在界面中打开程序（或手动点击“注入HOOK”），再使用 API。
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
-| GET | `/health` | 健康检查（3.2.8） |
+| GET | `/health` | 健康检查（3.2.9） |
 | GET | `/` | 列出接口 |
 | GET | `/v1/sessions` | 列出会话 |
 | POST | `/v1/sessions` | 创建会话，JSON 含 `originalPath`、`thresholdPercent`、`intervalMs`、`waitMs` |
@@ -124,7 +126,7 @@ tests/test_api.py              真实 API 集成测试
 
 ## 已知限制
 
-- PixCake 的完整性自检可能拒绝运行时修改代码入口。请只在 PixCake 完全启动后手动注入，并在结束或关闭界面前卸载；不要使用自动守护或反复重装。
+- PixCake 的完整性自检可能拒绝运行时修改代码入口。请只在 PixCake 完全启动后打开本程序；本程序只在启动时注入一次、关闭时自动卸载，不使用后台守护或循环重装。
 - 手工注入属于运行时内存修改；如出现完整性提示，立即卸载并关闭/重启 PixCake。安装目录文件不会被本工具改写。
 - 读写其它进程通常需要与 PixCake 相同的完整性级别；建议以管理员身份运行。
 - Windows 专用；不提供 Linux/macOS。

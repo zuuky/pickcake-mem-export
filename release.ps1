@@ -65,7 +65,7 @@ Replace-Version "src\Program.cs" ('PixCakeMemExport API ' + $oldShort) ('PixCake
 Replace-Version "src\ApiServer.cs" ('data["version"] = "' + $oldShort + '"') ('data["version"] = "' + $newShort + '"') 2
 Replace-Version "src\app.manifest" ('version="' + $oldFull + '"') ('version="' + $newFull + '"')
 Replace-Version "tests\test_api.py" ('== ' + [char]39 + $oldShort + [char]39) ('== ' + [char]39 + $newShort + [char]39)
-Replace-Version "README.md" ('PixCake 无水印图片提取 v' + $oldFull) ('PixCake 无水印图片提取 v' + $newFull)
+Replace-Version "README.md" ('PixCake 编辑图提取 v' + $oldFull) ('PixCake 编辑图提取 v' + $newFull)
 Replace-Version "README.md" ('健康检查（' + $oldShort + '）') ('健康检查（' + $newShort + '）')
 Replace-Version "README.md" ('- UI：`PixCakeMemExport.exe` ' + $oldFull) ('- UI：`PixCakeMemExport.exe` ' + $newFull)
 Replace-Version "README.md" ('- API（源码保留；当前 `build.ps1` 不生成）：`PixCakeMemExport.Api.exe` ' + $oldFull) ('- API（源码保留；当前 `build.ps1` 不生成）：`PixCakeMemExport.Api.exe` ' + $newFull)
