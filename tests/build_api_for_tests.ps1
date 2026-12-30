@@ -7,13 +7,6 @@ $bin = Join-Path $tests "bin"
 New-Item -ItemType Directory -Path $bin -Force | Out-Null
 $out = Join-Path $bin "PixCakeMemExport.Api.exe"
 $hookOut = Join-Path $bin "PixCakeRuntimeHook.exe"
-$hookWasRunning = @(Get-Process -Name "PixCakeRuntimeHook" -ErrorAction SilentlyContinue).Count -gt 0
-if ($hookWasRunning) {
-    $runningHelper = Get-Process -Name "PixCakeRuntimeHook" -ErrorAction SilentlyContinue | Select-Object -First 1
-    $runningPath = $null
-    try { $runningPath = $runningHelper.Path } catch { }
-    if ($runningPath -and (Test-Path -LiteralPath $runningPath)) { & $runningPath uninstall | Out-Host }
-}
 $manifest = Join-Path $bin "api.manifest"
 $uiManifest = Join-Path $root "src\app.manifest"
 $uiManifestText = [IO.File]::ReadAllText($uiManifest, [Text.Encoding]::UTF8)
@@ -39,7 +32,3 @@ if ($LASTEXITCODE -ne 0) { throw "Test hook helper compilation failed with exit 
 & icacls $hookOut /setintegritylevel Medium | Out-Null
 Write-Host ("Test API built: " + $out)
 Write-Host ("Test hook helper built: " + $hookOut)
-if ($hookWasRunning) {
-    Start-Process -FilePath $hookOut -ArgumentList "--background" -WindowStyle Hidden | Out-Null
-    Write-Host "Restarted test hook helper: $hookOut"
-}

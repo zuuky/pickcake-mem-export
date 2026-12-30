@@ -1,12 +1,6 @@
 $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent $MyInvocation.MyCommand.Path
 $hookOut = Join-Path $root "PixCakeRuntimeHook.exe"
-$hookWasRunning = @(Get-Process -Name "PixCakeRuntimeHook" -ErrorAction SilentlyContinue).Count -gt 0
-if ($hookWasRunning -and (Test-Path -LiteralPath $hookOut)) {
-    # A running helper locks its exe. Stop it and restore the entry byte first;
-    # the freshly built helper is started again after compilation.
-    & $hookOut uninstall | Out-Host
-}
 $csc = Join-Path $env:WINDIR "Microsoft.NET\Framework64\v4.0.30319\csc.exe"
 if (-not (Test-Path -LiteralPath $csc)) { throw "Missing .NET Framework 4.x x64 csc.exe: $csc" }
 $manifest = Join-Path $root "src\app.manifest"
@@ -45,7 +39,3 @@ $helper = Get-Item -LiteralPath $hookOut
 Write-Host ("Built: " + $helper.FullName)
 Write-Host ("Bytes: " + $helper.Length)
 Write-Host ("SHA256: " + (Get-FileHash -LiteralPath $hookOut -Algorithm SHA256).Hash)
-if ($hookWasRunning) {
-    Start-Process -FilePath $hookOut -ArgumentList "--background" -WindowStyle Hidden | Out-Null
-    Write-Host "Restarted: PixCakeRuntimeHook.exe --background"
-}

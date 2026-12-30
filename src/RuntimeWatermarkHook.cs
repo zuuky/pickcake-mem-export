@@ -1,9 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
-using System.IO;
 using System.Runtime.InteropServices;
-using System.Threading;
 
 namespace PixCakeMemExport
 {
@@ -21,14 +19,11 @@ namespace PixCakeMemExport
     /// <summary>
     /// Locates GLFilterWaterMark::Blend from its compiled instruction signature and
     /// installs a one-byte entry hook. The signature locator tolerates the already
-    /// hooked entry byte, so a newly started helper also recognises an existing hook.
+    /// hooked entry byte, so repeated manual injections recognise the active hook.
     /// No process id, install path, load base or fixed RVA is stored in the tool.
     /// </summary>
     public static class RuntimeWatermarkHook
     {
-        public const string WatcherExecutableName = "PixCakeRuntimeHook.exe";
-        private const string WatcherMutexName = "Local\\PixCakeRuntimeHook.Watcher.v2";
-        private const string WatcherStopEventName = "Local\\PixCakeRuntimeHook.Stop.v2";
         private const uint PROCESS_QUERY_INFORMATION = 0x0400;
         private const uint PROCESS_VM_OPERATION = 0x0008;
         private const uint PROCESS_VM_READ = 0x0010;
@@ -68,49 +63,6 @@ namespace PixCakeMemExport
         private static extern bool FlushInstructionCache(IntPtr process, IntPtr address, UIntPtr size);
         [DllImport("kernel32.dll")]
         private static extern bool CloseHandle(IntPtr handle);
-
-        /// <summary>Start the hidden auto-watch helper when it is shipped next to this executable.</summary>
-        public static string EnsureWatcher()
-        {
-            try
-            {
-                string exe = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, WatcherExecutableName);
-                if (!File.Exists(exe)) return "未找到 " + WatcherExecutableName + "：" + exe;
-                if (IsWatcherRunning()) return null;
-                ProcessStartInfo info = new ProcessStartInfo();
-                info.FileName = exe;
-                info.Arguments = "--background";
-                info.WorkingDirectory = Path.GetDirectoryName(exe);
-                info.UseShellExecute = false;
-                info.CreateNoWindow = true;
-                info.WindowStyle = ProcessWindowStyle.Hidden;
-                Process.Start(info);
-                return null;
-            }
-            catch (Exception error) { return error.Message; }
-        }
-
-        public static bool IsWatcherRunning()
-        {
-            try { using (Mutex.OpenExisting(WatcherMutexName)) return true; }
-            catch { return false; }
-        }
-
-        public static bool RequestWatcherStop(int timeoutMs)
-        {
-            try
-            {
-                using (EventWaitHandle stop = EventWaitHandle.OpenExisting(WatcherStopEventName)) stop.Set();
-            }
-            catch { return !IsWatcherRunning(); }
-            DateTime deadline = DateTime.UtcNow.AddMilliseconds(Math.Max(0, timeoutMs));
-            while (DateTime.UtcNow < deadline)
-            {
-                if (!IsWatcherRunning()) return true;
-                Thread.Sleep(50);
-            }
-            return !IsWatcherRunning();
-        }
 
         public static List<HookProcessStatus> GetPixCakeStatuses()
         {
