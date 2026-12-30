@@ -77,6 +77,11 @@ namespace PixCakeMemExport
         private int restrictedSinceFull;
         private bool relaxedOnly;
         private bool completed;
+        private string lastLiveMatchKey;
+        private string lastLiveMatchSha;
+        private bool lastLiveMatchApplied;
+        private string lastLiveMatchNote;
+        private DateTime lastLiveMatchAttemptUtc = DateTime.MinValue;
         private const int FullScanEvery = 10;
 
         internal ExtractionSession(ExtractionManager manager, string id, string originalPath,
@@ -223,6 +228,11 @@ namespace PixCakeMemExport
                             missStreak = 0;
                             preferredFormats = null;
                             restrictedSinceFull = 0;
+                            lastLiveMatchKey = null;
+                            lastLiveMatchSha = null;
+                            lastLiveMatchApplied = false;
+                            lastLiveMatchNote = null;
+                            lastLiveMatchAttemptUtc = DateTime.MinValue;
                             message = "PixCake 进程已更换，等待新进程结果...";
                             Monitor.PulseAll(sync);
                         }
@@ -273,6 +283,7 @@ namespace PixCakeMemExport
                         List<ScannedImage> scannedCandidates = outcome.Candidates != null && outcome.Candidates.Count > 0
                             ? outcome.Candidates
                             : new List<ScannedImage>(new ScannedImage[] { outcome.Image });
+                        ApplyLiveViewMatch(scannedCandidates, pid, outcome);
                         artifacts = BuildArtifacts(scannedCandidates, pid, DateTime.UtcNow);
                         if (artifacts.Count > 0) artifact = artifacts[0];
                     }
@@ -356,6 +367,53 @@ namespace PixCakeMemExport
                     Monitor.PulseAll(sync);
                 }
             }
+        }
+
+        private void ApplyLiveViewMatch(List<ScannedImage> candidates, int pid, ScanOutcome outcome)
+        {
+            if (candidates == null || candidates.Count == 0) return;
+            string key = BuildLiveMatchKey(candidates);
+            // Capture and image matching are not free. Re-run only when the candidate
+            // set changes, or retry periodically after a failed capture (for example
+            // while PixCake was minimized) so a later visible window can still win.
+            bool retryFailed = !lastLiveMatchApplied && string.IsNullOrEmpty(lastLiveMatchSha)
+                && (DateTime.UtcNow - lastLiveMatchAttemptUtc).TotalSeconds >= 5.0;
+            if (candidates.Count > 1 && (key != lastLiveMatchKey || retryFailed))
+            {
+                lastLiveMatchKey = key;
+                lastLiveMatchAttemptUtc = DateTime.UtcNow;
+                LivePreviewMatch match;
+                bool matched = LivePreviewMatcher.TryRank(candidates, pid, out match);
+                lastLiveMatchApplied = matched;
+                lastLiveMatchSha = matched ? match.ChosenSha256 : null;
+                lastLiveMatchNote = match.Note;
+                if (matched) outcome.Image = candidates[0];
+            }
+            else if (lastLiveMatchApplied && !string.IsNullOrEmpty(lastLiveMatchSha))
+            {
+                int index = -1;
+                for (int i = 0; i < candidates.Count; i++)
+                    if (string.Equals(candidates[i].Sha256, lastLiveMatchSha, StringComparison.Ordinal)) { index = i; break; }
+                if (index > 0)
+                {
+                    ScannedImage chosen = candidates[index];
+                    candidates.RemoveAt(index);
+                    candidates.Insert(0, chosen);
+                }
+                if (index >= 0) outcome.Image = candidates[0];
+            }
+            // Keep the same explanation on every scan, including cached matches, so
+            // the status line does not alternate between address-order and view-match text.
+            if (!string.IsNullOrEmpty(lastLiveMatchNote)) outcome.Summary = outcome.Summary + " " + lastLiveMatchNote;
+        }
+
+        private static string BuildLiveMatchKey(List<ScannedImage> candidates)
+        {
+            List<string> hashes = new List<string>();
+            foreach (ScannedImage candidate in candidates)
+                if (candidate != null && !string.IsNullOrEmpty(candidate.Sha256)) hashes.Add(candidate.Sha256);
+            hashes.Sort(StringComparer.Ordinal);
+            return string.Join("|", hashes.ToArray());
         }
 
         private List<ImageArtifact> BuildArtifacts(List<ScannedImage> scannedCandidates, int pid, DateTime capturedUtc)

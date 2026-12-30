@@ -741,8 +741,7 @@ namespace PixCakeMemExport
             outcome.Image = image;
             outcome.Candidates = candidates;
             outcome.Summary = "已提取 " + candidates.Count.ToString(CultureInfo.InvariantCulture)
-                + " 个不同完整候选（已合并近似重复帧），默认选中第 1 个（原图误差 "
-                + image.OriginalErrorPercent.ToString("F2", CultureInfo.InvariantCulture) + "%）。";
+                + " 个不同完整候选（已合并近似重复帧）。";
             return outcome;
         }
 

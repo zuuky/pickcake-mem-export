@@ -12,6 +12,7 @@ $sources = @(
     (Join-Path $root "src\AutoHookPolicy.cs"),
     (Join-Path $root "src\HookFeedbackTracker.cs"),
     (Join-Path $root "src\ImageScanner.cs"),
+    (Join-Path $root "src\LivePreviewMatcher.cs"),
     (Join-Path $tests "RegressionTests.cs")
 )
 & $csc /nologo /target:exe /platform:x64 /optimize+ /warn:4 /codepage:65001 /out:"$out" /r:System.dll /r:System.Core.dll /r:System.Drawing.dll /r:System.Numerics.dll $sources

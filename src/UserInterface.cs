@@ -16,8 +16,8 @@ using Timer = System.Windows.Forms.Timer;
 [assembly: AssemblyTitle("PixCakeMemExport")]
 [assembly: AssemblyDescription("PixCake memory image extraction UI")]
 [assembly: AssemblyProduct("PixCakeMemExport")]
-[assembly: AssemblyVersion("3.2.16.0")]
-[assembly: AssemblyFileVersion("3.2.16.0")]
+[assembly: AssemblyVersion("3.2.17.0")]
+[assembly: AssemblyFileVersion("3.2.17.0")]
 
 namespace PixCakeMemExport
 {
@@ -328,7 +328,7 @@ namespace PixCakeMemExport
             originalCaption.ForeColor = Color.FromArgb(38, 58, 84);
             originalCaption.Margin = new Padding(3, 4, 0, 5);
             Label candidateCaption = new Label();
-            candidateCaption.Text = "候选完整帧（点击选择，近似重复已合并）";
+                candidateCaption.Text = "候选完整帧（点击选择；优先匹配当前画面）";
             candidateCaption.AutoSize = true;
             candidateCaption.Font = new Font(Font, FontStyle.Bold);
             candidateCaption.ForeColor = Color.FromArgb(112, 76, 24);
@@ -1148,7 +1148,7 @@ namespace PixCakeMemExport
             if (candidateImages.Count == 0)
             {
                 Label placeholder = new Label();
-                placeholder.Text = "等待或扫描后显示完整候选图。\r\n默认选中第 1 个；点击其它候选可切换右侧结果与保存内容。";
+                placeholder.Text = "等待或扫描后显示完整候选图。\r\n默认优先匹配 PixCake 当前画面；点击其它候选可切换右侧结果与保存内容。";
                 placeholder.TextAlign = ContentAlignment.MiddleCenter;
                 placeholder.ForeColor = Color.Gainsboro;
                 placeholder.BackColor = Color.Transparent;

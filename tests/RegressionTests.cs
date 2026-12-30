@@ -312,6 +312,44 @@ internal static class RegressionTests
             && localizedSelected.Candidates[0].Sha256 == PixelMath.Sha256Hex(localizedEdit),
             "a newer localized edit is never merged away and stays as the candidate representative");
 
+        // Live view matching: the candidate that reproduces what PixCake is currently
+        // displaying must outrank a stale edit state after the same resampling pipeline.
+        int liveWidth = 360, liveHeight = 480;
+        byte[] liveBase = MakePhoto(liveWidth, liveHeight, 5);
+        byte[] liveEdited = (byte[])liveBase.Clone();
+        for (int y = 0; y < liveHeight; y++)
+        {
+            for (int x = 0; x < liveWidth; x++)
+            {
+                int p = (y * liveWidth + x) * 3;
+                liveEdited[p] = Clamp(liveEdited[p] * 0.86 + 18);
+                liveEdited[p + 1] = Clamp(liveEdited[p + 1] * 0.92 + 10);
+                liveEdited[p + 2] = Clamp(liveEdited[p + 2] * 0.94 + 8);
+                if (x > 90 && x < 150 && y > 120 && y < 190)
+                {
+                    liveEdited[p] = Clamp(liveEdited[p] - 30);
+                    liveEdited[p + 1] = Clamp(liveEdited[p + 1] + 25);
+                }
+            }
+        }
+        byte[] liveDisplay = LivePreviewMatcher.ResizeRgb24(liveEdited, liveWidth, liveHeight, 180, 240);
+        double liveGray, liveEdge, liveResidual;
+        double staleScore = LivePreviewMatcher.ScoreRgb24(
+            LivePreviewMatcher.ResizeRgb24(liveBase, liveWidth, liveHeight, 180, 240),
+            liveDisplay, 180, 240, out liveGray, out liveEdge, out liveResidual);
+        double staleResidual = liveResidual;
+        double editedScore = LivePreviewMatcher.ScoreRgb24(
+            LivePreviewMatcher.ResizeRgb24(liveEdited, liveWidth, liveHeight, 180, 240),
+            liveDisplay, 180, 240, out liveGray, out liveEdge, out liveResidual);
+        Check(editedScore > staleScore + 0.02,
+            "live view matcher prefers the frame shown in the current PixCake view");
+        Check(liveGray > 0.98 && liveEdge > 0.9 && liveResidual < staleResidual,
+            "live view match requires strong structure and color agreement");
+        Check(LivePreviewMatcher.CombineScore(0.9, 0.8, 0.0) > LivePreviewMatcher.CombineScore(0.8, 0.8, 0.0),
+            "live view score rewards higher structure correlation");
+        Check(LivePreviewMatcher.CombineScore(0.9, 0.8, 16.0) < LivePreviewMatcher.CombineScore(0.9, 0.8, 0.0),
+            "live view score penalizes color residual");
+
         List<CandidateHit> originalOnly = new List<CandidateHit>();
         originalOnly.Add(Hit(originalRgb, 0x100000, 0.0));
         ScanOutcome only = ImageScanner.Analyze(originalOnly, width, height);
