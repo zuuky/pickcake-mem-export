@@ -649,7 +649,7 @@ namespace PixCakeMemExport
         /// allocation address (the most recently allocated preview). No pixels are
         /// modified after reading; preview-clean output relies solely on the manual hook.
         /// </summary>
-        private static ScanOutcome Analyze(List<CandidateHit> hits, int width, int height)
+        internal static ScanOutcome Analyze(List<CandidateHit> hits, int width, int height)
         {
             if (hits == null || hits.Count == 0) return new ScanOutcome();
             Dictionary<string, ImageVariant> map = new Dictionary<string, ImageVariant>();

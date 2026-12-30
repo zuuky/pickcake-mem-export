@@ -64,7 +64,7 @@ Replace-Version "src\Program.cs" ('AssemblyFileVersion("' + $oldFull + '")') ('A
 Replace-Version "src\Program.cs" ('PixCakeMemExport API ' + $oldShort) ('PixCakeMemExport API ' + $newShort) 3
 Replace-Version "src\ApiServer.cs" ('data["version"] = "' + $oldShort + '"') ('data["version"] = "' + $newShort + '"') 2
 Replace-Version "src\app.manifest" ('version="' + $oldFull + '"') ('version="' + $newFull + '"')
-Replace-Version "tests\test_api.py" ('== ' + [char]39 + $oldShort + [char]39) ('== ' + [char]39 + $newShort + [char]39)
+Replace-Version "tests\api_regression.py" ('== ' + [char]39 + $oldShort + [char]39) ('== ' + [char]39 + $newShort + [char]39)
 Replace-Version "README.md" ('PixCake 编辑图提取 v' + $oldFull) ('PixCake 编辑图提取 v' + $newFull)
 Replace-Version "README.md" ('健康检查（' + $oldShort + '）') ('健康检查（' + $newShort + '）')
 Replace-Version "README.md" ('- UI：`PixCakeMemExport.exe` ' + $oldFull) ('- UI：`PixCakeMemExport.exe` ' + $newFull)
@@ -86,7 +86,7 @@ if (-not $SkipBuild) {
 }
 if (-not $SkipTests) {
     Write-Host "运行核心测试..."
-    & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $root "tests\run_core_tests.ps1")
+    & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $root "tests\unit_regression.ps1")
     if ($LASTEXITCODE -ne 0) { throw "核心测试失败，未提交。" }
 }
 

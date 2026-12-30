@@ -13,8 +13,8 @@ using System.Windows.Forms;
 [assembly: AssemblyTitle("PixCakeMemExport")]
 [assembly: AssemblyDescription("PixCake memory image extraction UI")]
 [assembly: AssemblyProduct("PixCakeMemExport")]
-[assembly: AssemblyVersion("3.2.9.0")]
-[assembly: AssemblyFileVersion("3.2.9.0")]
+[assembly: AssemblyVersion("3.2.10.0")]
+[assembly: AssemblyFileVersion("3.2.10.0")]
 
 namespace PixCakeMemExport
 {
@@ -130,6 +130,7 @@ namespace PixCakeMemExport
         private bool bannerOverride;
         private bool hookBusy;
         private bool startupHookAttempted;
+        private readonly HookFeedbackTracker hookFeedback = new HookFeedbackTracker();
         private DateTime lastHookRefreshUtc = DateTime.MinValue;
         private string lastHookLogText = "";
 
@@ -723,6 +724,10 @@ namespace PixCakeMemExport
                     }
                     if (text.Length > 190) text = text.Substring(0, 190) + "…";
                 }
+                bool clearHookMessage, clearHookError;
+                hookFeedback.ObserveStatus(text, session != null, lblMessage.Text, lblError.Text, out clearHookMessage, out clearHookError);
+                if (clearHookMessage) lblMessage.Text = "";
+                if (clearHookError) lblError.Text = "";
                 lblHookState.Text = text;
                 lblHookState.ForeColor = color;
                 if (text != lastHookLogText)
@@ -751,6 +756,7 @@ namespace PixCakeMemExport
         private void ApplyHook(bool inject)
         {
             if (hookBusy) return;
+            hookFeedback.ResetActionFeedback();
             Cursor previous = Cursor;
             Cursor = Cursors.WaitCursor;
             hookBusy = true;
@@ -767,6 +773,7 @@ namespace PixCakeMemExport
                     AppendLog(lblMessage.Text);
                     lastHookRefreshUtc = DateTime.MinValue;
                     RefreshHookStatus();
+                    hookFeedback.TrackActionFeedback(lblMessage.Text, lblError.Text);
                     return;
                 }
                 List<HookProcessStatus> targets = new List<HookProcessStatus>();
@@ -788,6 +795,7 @@ namespace PixCakeMemExport
                     AppendLog(lblMessage.Text);
                     lastHookRefreshUtc = DateTime.MinValue;
                     RefreshHookStatus();
+                    hookFeedback.TrackActionFeedback(lblMessage.Text, lblError.Text);
                     return;
                 }
                 int succeeded = 0, failed = 0; string firstFailure = null;
@@ -810,12 +818,7 @@ namespace PixCakeMemExport
                     lblMessage.Text = (inject ? "HOOK 已注入：" : "HOOK 已卸载：") + succeeded + " 个 PixCake 进程"
                         + (inject ? "。现在可以点击“内存扫描”或“开始监控”。" : "已恢复原始入口。");
                     AppendLog(lblMessage.Text);
-                    if (session == null)
-                    {
-                        lblState.Text = inject ? "HOOK 已注入" : "HOOK 已卸载（原始入口）";
-                        lblState.ForeColor = inject ? Color.ForestGreen : SystemColors.ControlText;
-                        bannerOverride = false;
-                    }
+                    hookFeedback.TrackActionFeedback(lblMessage.Text, lblError.Text);
                 }
                 else
                 {
@@ -823,6 +826,7 @@ namespace PixCakeMemExport
                     lblError.ForeColor = Color.Firebrick;
                     lblError.Text = firstFailure ?? "未知错误";
                     AppendLog(lblMessage.Text + " " + (firstFailure ?? ""));
+                    hookFeedback.TrackActionFeedback(lblMessage.Text, lblError.Text);
                 }
             }
             catch (Exception error)
@@ -830,6 +834,7 @@ namespace PixCakeMemExport
                 lblError.ForeColor = Color.Firebrick;
                 lblError.Text = error.Message;
                 AppendLog("HOOK 操作异常：" + error.Message);
+                hookFeedback.TrackActionFeedback(lblMessage.Text, lblError.Text);
             }
             finally
             {
@@ -842,6 +847,7 @@ namespace PixCakeMemExport
 
         private void AutoInjectHookOnStartup()
         {
+            hookFeedback.ResetActionFeedback();
             try
             {
                 List<HookProcessStatus> statuses = RuntimeWatermarkHook.GetPixCakeStatuses();
@@ -884,12 +890,7 @@ namespace PixCakeMemExport
                     lblError.Text = "";
                     lblMessage.Text = "已自动注入 HOOK：" + succeeded + " 个正在运行的 PixCake 进程。关闭本程序时会自动卸载。";
                     AppendLog(lblMessage.Text);
-                    if (session == null)
-                    {
-                        lblState.Text = "HOOK 已自动注入";
-                        lblState.ForeColor = Color.ForestGreen;
-                        bannerOverride = false;
-                    }
+                    hookFeedback.TrackActionFeedback(lblMessage.Text, lblError.Text);
                 }
                 else
                 {
@@ -897,6 +898,7 @@ namespace PixCakeMemExport
                     lblError.ForeColor = Color.Firebrick;
                     lblError.Text = firstFailure ?? "未知错误";
                     AppendLog(lblMessage.Text + " " + (firstFailure ?? ""));
+                    hookFeedback.TrackActionFeedback(lblMessage.Text, lblError.Text);
                 }
             }
             catch (Exception error)
@@ -904,6 +906,7 @@ namespace PixCakeMemExport
                 lblError.ForeColor = Color.Firebrick;
                 lblError.Text = error.Message;
                 AppendLog("启动自动注入 HOOK 异常：" + error.Message);
+                hookFeedback.TrackActionFeedback(lblMessage.Text, lblError.Text);
             }
         }
 

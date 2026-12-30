@@ -13,8 +13,8 @@ $apiManifestText = $uiManifestText -replace 'requestedExecutionLevel[^>]*level="
 if ($apiManifestText -notmatch 'level="asInvoker"') { throw "Could not derive an asInvoker test API manifest from the UI manifest." }
 [IO.File]::WriteAllText($manifest, $apiManifestText, (New-Object Text.UTF8Encoding($false)))
 $allSources = @(Get-ChildItem -LiteralPath (Join-Path $root "src") -Filter "*.cs" -File | Sort-Object Name | ForEach-Object { $_.FullName })
-$uiFile = Join-Path $root "src\UserInterface.cs"
-$apiSources = @($allSources | Where-Object { $_ -ne $uiFile })
+$uiProgram = Join-Path $root "src\UserInterface.cs"
+$apiSources = @($allSources | Where-Object { $_ -ne $uiProgram })
 $apiArgs = @("/nologo", "/target:exe", "/platform:x64", "/optimize+", "/codepage:65001", "/win32manifest:$manifest", "/out:$out", "/r:System.dll", "/r:System.Core.dll", "/r:System.Drawing.dll", "/r:System.Numerics.dll", "/r:System.Web.dll", "/r:System.Web.Extensions.dll")
 & $csc $apiArgs $apiSources
 if ($LASTEXITCODE -ne 0) { throw "Test API compilation failed with exit code $LASTEXITCODE" }

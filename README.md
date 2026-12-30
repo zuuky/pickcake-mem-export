@@ -10,10 +10,10 @@ Windows 本地工具：读取正在运行的 **PixCake（像素蛋糕）** 主�
 
 ## 当前版本
 
-- UI：`PixCakeMemExport.exe` 3.2.9.0
-- API（源码保留；当前 `build.ps1` 不生成）：`PixCakeMemExport.Api.exe` 3.2.9.0
+- UI：`PixCakeMemExport.exe` 3.2.10.0
+- API（源码保留；当前 `build.ps1` 不生成）：`PixCakeMemExport.Api.exe` 3.2.10.0
 
-界面标题为 `PixCake 编辑图提取 v3.2.9.0`。
+界面标题为 `PixCake 编辑图提取 v3.2.10.0`。
 
 `build.ps1` 只编译 `PixCakeMemExport.exe`，**不会再编译或生成 `PixCakeRuntimeHook.exe`**。手动注入/卸载逻辑已内置在界面中。
 
@@ -78,7 +78,7 @@ HOOK 是进程内内存修改；PixCake 退出后自动消失。此时界面状�
 API 源码保留，当前 `build.ps1` 不生成；测试脚本会临时编译：
 
 ```powershell
-powershell -File .\tests\build_api_for_tests.ps1
+powershell -File .\tests\build_test_api.ps1
 .\tests\bin\PixCakeMemExport.Api.exe --listen http://127.0.0.1:5187/
 ```
 
@@ -86,7 +86,7 @@ API 进程本身不自动注入 HOOK；需要 Hook 路径时，先在界面中�
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
-| GET | `/health` | 健康检查（3.2.9） |
+| GET | `/health` | 健康检查（3.2.10） |
 | GET | `/` | 列出接口 |
 | GET | `/v1/sessions` | 列出会话 |
 | POST | `/v1/sessions` | 创建会话，JSON 含 `originalPath`、`thresholdPercent`、`intervalMs`、`waitMs` |
@@ -100,10 +100,10 @@ API 进程本身不自动注入 HOOK；需要 Hook 路径时，先在界面中�
 
 ```powershell
 .\build.ps1
-.\tests\run_core_tests.ps1
+.\tests\unit_regression.ps1
 
 $env:PIXCAKE_TEST_ORIGINAL = 'C:\path\to\current-original.jpg'
-.\tests\run_all_tests.ps1
+.\tests\run_full_regression.ps1
 ```
 
 `build.ps1` 仅生成 `PixCakeMemExport.exe`；不再打包水印模板资源，不再编译独立 Hook EXE。`release.ps1` 负责版本号、构建、核心测试、提交和推送。
@@ -120,8 +120,10 @@ src/MemoryReader.cs            进程枚举、只读内存访问
 src/PixelImage.cs              原图加载、签名、PNG 与像素格式转换
 src/ApiServer.cs               可选 HTTP API
 src/Program.cs                 可选 API 入口
-tests/CoreTests.cs             特征容错、进程枚举和整帧完整性测试
-tests/test_api.py              真实 API 集成测试
+tests/RegressionTests.cs       特征容错、进程枚举、HOOK 反馈状态、整帧完整性与最新帧选择测试
+tests/unit_regression.ps1      新的核心回归测试入口
+tests/api_regression.py        新的真实 API 回归测试
+tests/run_full_regression.ps1  新的完整回归入口
 ```
 
 ## 已知限制
