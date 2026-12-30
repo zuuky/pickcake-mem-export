@@ -10,10 +10,10 @@ Windows 本地工具：读取正在运行的 **PixCake（像素蛋糕）** 主�
 
 ## 当前版本
 
-- UI：`PixCakeMemExport.exe` 3.2.12.0
-- API（源码保留；当前 `build.ps1` 不生成）：`PixCakeMemExport.Api.exe` 3.2.12.0
+- UI：`PixCakeMemExport.exe` 3.2.13.0
+- API（源码保留；当前 `build.ps1` 不生成）：`PixCakeMemExport.Api.exe` 3.2.13.0
 
-界面标题为 `PixCake 编辑图提取 v3.2.12.0`。
+界面标题为 `PixCake 编辑图提取 v3.2.13.0`。
 
 `build.ps1` 只编译 `PixCakeMemExport.exe`，**不会再编译或生成 `PixCakeRuntimeHook.exe`**。手动注入/卸载逻辑已内置在界面中。
 
@@ -87,7 +87,7 @@ API 进程本身不自动注入 HOOK；需要 Hook 路径时，先在界面中�
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
-| GET | `/health` | 健康检查（3.2.12） |
+| GET | `/health` | 健康检查（3.2.13） |
 | GET | `/` | 列出接口 |
 | GET | `/v1/sessions` | 列出会话 |
 | POST | `/v1/sessions` | 创建会话，JSON 含 `originalPath`、`thresholdPercent`、`intervalMs`、`waitMs` |
