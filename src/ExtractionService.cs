@@ -8,6 +8,7 @@ namespace PixCakeMemExport
     public sealed class ImageArtifact
     {
         public byte[] Png;
+        public int Pid;
         public int Width;
         public int Height;
         public string Sha256;
@@ -21,6 +22,7 @@ namespace PixCakeMemExport
         {
             Dictionary<string, object> image = new Dictionary<string, object>();
             image["url"] = "/v1/sessions/" + sessionId + "/image";
+            image["pid"] = Pid;
             image["etag"] = ETag;
             image["sha256"] = Sha256;
             image["width"] = Width;
@@ -62,7 +64,8 @@ namespace PixCakeMemExport
         private volatile bool stopping;
         private bool scanning;
         private ImageArtifact image;
-        private string pendingSha256;
+        private List<ImageArtifact> imageCandidates;
+        private readonly Dictionary<string, byte[]> candidatePngCache = new Dictionary<string, byte[]>(StringComparer.Ordinal);
         private string lastError;
         private string message = "等待首次扫描...";
         private string scanProgressText = "等待检索";
@@ -131,6 +134,21 @@ namespace PixCakeMemExport
             }
         }
 
+        public List<ImageArtifact> WaitForCandidates(int waitMs)
+        {
+            lock (sync)
+            {
+                DateTime deadline = DateTime.UtcNow.AddMilliseconds(Math.Max(0, waitMs));
+                while ((imageCandidates == null || imageCandidates.Count == 0) && !stopping)
+                {
+                    int remaining = (int)(deadline - DateTime.UtcNow).TotalMilliseconds;
+                    if (remaining <= 0) break;
+                    Monitor.Wait(sync, Math.Min(remaining, 1000));
+                }
+                return imageCandidates == null ? null : new List<ImageArtifact>(imageCandidates);
+            }
+        }
+
         public Dictionary<string, object> Snapshot()
         {
             lock (sync)
@@ -154,10 +172,10 @@ namespace PixCakeMemExport
                 data["message"] = message;
                 data["scanProgress"] = scanProgress;
                 data["scanProgressText"] = scanProgressText;
-                data["pendingSha256"] = pendingSha256;
                 data["scanOnce"] = singleShot;
                 data["completed"] = completed;
                 data["image"] = image != null ? image.ToJson(id) : null;
+                data["candidateCount"] = imageCandidates != null ? imageCandidates.Count : 0;
                 return data;
             }
         }
@@ -198,6 +216,16 @@ namespace PixCakeMemExport
                     bool hookActive = RuntimeWatermarkHook.IsHooked(pid);
                     lock (sync)
                     {
+                        if (lastPid > 0 && lastPid != pid)
+                        {
+                            image = null;
+                            imageCandidates = null;
+                            missStreak = 0;
+                            preferredFormats = null;
+                            restrictedSinceFull = 0;
+                            message = "PixCake 进程已更换，等待新进程结果...";
+                            Monitor.PulseAll(sync);
+                        }
                         lastPid = pid;
                         lastHookActive = hookActive;
                         scanProgress = 0;
@@ -239,17 +267,14 @@ namespace PixCakeMemExport
                         restrictedSinceFull++;
                     }
                     ImageArtifact artifact = null;
+                    List<ImageArtifact> artifacts = null;
                     if (outcome.Edited && outcome.Image != null)
                     {
-                        artifact = new ImageArtifact();
-                        artifact.Png = PixelMath.EncodePng(outcome.Image.Rgb, outcome.Image.Width, outcome.Image.Height);
-                        artifact.Width = outcome.Image.Width;
-                        artifact.Height = outcome.Image.Height;
-                        artifact.Sha256 = outcome.Image.Sha256;
-                        artifact.Format = outcome.Image.Format;
-                        artifact.Addresses = outcome.Image.Addresses;
-                        artifact.OriginalErrorPercent = outcome.Image.OriginalErrorPercent;
-                        artifact.CapturedUtc = DateTime.UtcNow;
+                        List<ScannedImage> scannedCandidates = outcome.Candidates != null && outcome.Candidates.Count > 0
+                            ? outcome.Candidates
+                            : new List<ScannedImage>(new ScannedImage[] { outcome.Image });
+                        artifacts = BuildArtifacts(scannedCandidates, pid, DateTime.UtcNow);
+                        if (artifacts.Count > 0) artifact = artifacts[0];
                     }
                     errorStreak = 0;
                     lock (sync)
@@ -260,22 +285,18 @@ namespace PixCakeMemExport
                         scanProgress = 100;
                         scanProgressText = "本轮检索完成";
                         message = outcome.Summary;
-                        if (artifact != null)
+                        if (artifact != null && artifacts != null && artifacts.Count > 0)
                         {
-                            // Publish the first fully validated result immediately. Waiting for
-                            // an identical second round can miss a short-lived edit state; full
-                            // per-frame integrity checks already filter torn reads.
                             missStreak = 0;
+                            imageCandidates = artifacts;
                             image = artifact;
-                            pendingSha256 = null;
                         }
                         else
                         {
                             // Two consecutive clean scans are needed before withdrawing the
                             // last image. A single race during a memory rewrite stays harmless.
                             missStreak++;
-                            pendingSha256 = null;
-                            if (missStreak >= 2) image = null;
+                            if (missStreak >= 2) { image = null; imageCandidates = null; }
                         }
                         scanning = false;
                         Monitor.PulseAll(sync);
@@ -295,8 +316,7 @@ namespace PixCakeMemExport
                         scanProgress = 0;
                         scanProgressText = "本轮检索异常，稍后重试";
                         missStreak = 0;
-                        pendingSha256 = null;
-                        if (errorStreak >= 3) image = null;
+                        if (errorStreak >= 3) { image = null; imageCandidates = null; }
                         scanning = false;
                         Monitor.PulseAll(sync);
                     }
@@ -336,6 +356,42 @@ namespace PixCakeMemExport
                     Monitor.PulseAll(sync);
                 }
             }
+        }
+
+        private List<ImageArtifact> BuildArtifacts(List<ScannedImage> scannedCandidates, int pid, DateTime capturedUtc)
+        {
+            List<ImageArtifact> result = new List<ImageArtifact>();
+            HashSet<string> activeHashes = new HashSet<string>(StringComparer.Ordinal);
+            foreach (ScannedImage candidate in scannedCandidates)
+            {
+                if (candidate == null || candidate.Rgb == null || string.IsNullOrEmpty(candidate.Sha256)) continue;
+                if (!activeHashes.Add(candidate.Sha256)) continue;
+                byte[] png;
+                if (!candidatePngCache.TryGetValue(candidate.Sha256, out png))
+                {
+                    png = PixelMath.EncodePng(candidate.Rgb, candidate.Width, candidate.Height);
+                    candidatePngCache[candidate.Sha256] = png;
+                }
+                ImageArtifact artifact = new ImageArtifact();
+                artifact.Pid = pid;
+                artifact.Png = png;
+                artifact.Width = candidate.Width;
+                artifact.Height = candidate.Height;
+                artifact.Sha256 = candidate.Sha256;
+                artifact.Format = candidate.Format;
+                artifact.Addresses = candidate.Addresses;
+                artifact.OriginalErrorPercent = candidate.OriginalErrorPercent;
+                artifact.CapturedUtc = capturedUtc;
+                result.Add(artifact);
+            }
+            if (candidatePngCache.Count > 24)
+            {
+                List<string> stale = new List<string>();
+                foreach (string key in candidatePngCache.Keys)
+                    if (!activeHashes.Contains(key)) stale.Add(key);
+                foreach (string key in stale) candidatePngCache.Remove(key);
+            }
+            return result;
         }
 
         private static int Backoff(int intervalMs, int errorStreak)

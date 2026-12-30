@@ -20,6 +20,7 @@ namespace PixCakeMemExport
     {
         public int Pid;
         public string Version;
+        public long StartTicks;
         public string State;
         public string Error;
         public long Address;
@@ -45,8 +46,9 @@ namespace PixCakeMemExport
     /// Locates PixCake's preview watermark draw entries from compiled instruction
     /// signatures and installs one-byte entry hooks in the same process. The signature
     /// locators tolerate an already hooked entry byte, so repeated manual injections
-    /// recognise the active hooks. No process id, install path, load base or fixed RVA
-    /// is stored in the tool.
+    /// recognise the active hooks. Hint RVAs are only acceleration hints and are always
+    /// checked against the full signatures. Process ID, install path and load base are
+    /// not persisted.
     /// </summary>
     public static class RuntimeWatermarkHook
     {
@@ -184,6 +186,7 @@ namespace PixCakeMemExport
             HookProcessStatus status = new HookProcessStatus();
             status.Pid = pid;
             status.Version = info.Version;
+            status.StartTicks = info.StartTicks;
             status.State = "unsupported";
             status.Error = info.Error;
             int hooked = 0;
@@ -425,57 +428,58 @@ namespace PixCakeMemExport
                     if (!force && Targets.TryGetValue(pid, out cached) && cached.StartTicks == startTicks) return cached;
                 }
                 ProcessModule module = process.MainModule;
-                if (module == null) return CacheTarget(pid, startTicks, null, "无法读取主模块。");
+                if (module == null) return ErrorInfo(pid, startTicks, null, "无法读取主模块。");
                 string version = null;
                 try { version = module.FileVersionInfo == null ? null : module.FileVersionInfo.FileVersion; } catch { }
                 long baseAddress = module.BaseAddress.ToInt64();
                 int moduleSize = module.ModuleMemorySize;
                 IntPtr handle = OpenProcess(PROCESS_QUERY_INFORMATION | PROCESS_VM_READ, false, pid);
                 if (handle == IntPtr.Zero)
-                    return CacheTarget(pid, startTicks, version, "OpenProcess 失败（" + Marshal.GetLastWin32Error() + "）。");
+                    return ErrorInfo(pid, startTicks, version, "OpenProcess 失败（" + Marshal.GetLastWin32Error() + "）。");
                 try
                 {
                     ProcessTargetInfo info = new ProcessTargetInfo();
                     info.Pid = pid; info.StartTicks = startTicks; info.Version = version;
                     string firstError = null;
+                    bool transientError = false;
                     foreach (HookTargetDefinition definition in Definitions)
                     {
                         ResolvedHookTarget target = new ResolvedHookTarget();
                         target.Definition = definition;
-                        long offset; string error;
-                        if (FindTargetOffset(handle, baseAddress, moduleSize, definition, out offset, out error))
+                        long offset; string error; bool readFailure;
+                        if (FindTargetOffset(handle, baseAddress, moduleSize, definition, out offset, out error, out readFailure))
                             target.Address = baseAddress + offset;
                         else
                         {
                             target.Error = error;
+                            if (readFailure) transientError = true;
                             if (firstError == null) firstError = error;
                         }
                         info.Targets.Add(target);
                     }
                     info.Error = firstError;
-                    lock (Sync) Targets[pid] = info;
+                    if (!transientError) lock (Sync) Targets[pid] = info;
                     return info;
                 }
                 finally { CloseHandle(handle); }
             }
             catch (Exception error)
             {
-                return CacheTarget(pid, startTicks, null, error.Message);
+                return ErrorInfo(pid, startTicks, null, error.Message);
             }
             finally { if (process != null) process.Dispose(); }
         }
 
-        private static ProcessTargetInfo CacheTarget(int pid, long startTicks, string version, string error)
+        private static ProcessTargetInfo ErrorInfo(int pid, long startTicks, string version, string error)
         {
             ProcessTargetInfo info = new ProcessTargetInfo();
             info.Pid = pid; info.StartTicks = startTicks; info.Version = version; info.Error = error;
-            lock (Sync) Targets[pid] = info;
             return info;
         }
 
-        private static bool FindTargetOffset(IntPtr handle, long moduleBase, int moduleSize, HookTargetDefinition target, out long offset, out string error)
+        private static bool FindTargetOffset(IntPtr handle, long moduleBase, int moduleSize, HookTargetDefinition target, out long offset, out string error, out bool readFailure)
         {
-            offset = 0; error = null;
+            offset = 0; error = null; readFailure = false;
             byte[] signature = target.Signature;
             long hint = target.HintRva;
             bool forceScan = string.Equals(Environment.GetEnvironmentVariable("PIXCAKE_HOOK_FORCE_SIGNATURE_SCAN"), "1", StringComparison.OrdinalIgnoreCase);
@@ -488,7 +492,6 @@ namespace PixCakeMemExport
             }
             byte[] buffer = new byte[ScanChunkBytes];
             long position = 0;
-            bool readFailure = false;
             while (position + signature.Length <= moduleSize)
             {
                 int want = (int)Math.Min((long)ScanChunkBytes, moduleSize - position);

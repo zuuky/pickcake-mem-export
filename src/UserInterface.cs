@@ -4,17 +4,20 @@ using System.Diagnostics;
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Drawing.Imaging;
+using System.Globalization;
 using System.IO;
 using System.Reflection;
 using System.Security.Principal;
 using System.Text;
+using System.Threading;
 using System.Windows.Forms;
+using Timer = System.Windows.Forms.Timer;
 
 [assembly: AssemblyTitle("PixCakeMemExport")]
 [assembly: AssemblyDescription("PixCake memory image extraction UI")]
 [assembly: AssemblyProduct("PixCakeMemExport")]
-[assembly: AssemblyVersion("3.2.13.0")]
-[assembly: AssemblyFileVersion("3.2.13.0")]
+[assembly: AssemblyVersion("3.2.14.0")]
+[assembly: AssemblyFileVersion("3.2.14.0")]
 
 namespace PixCakeMemExport
 {
@@ -32,13 +35,22 @@ namespace PixCakeMemExport
             if (!HasArgument(args, "--no-elevate") && !HasArgument(args, "--elevated-attempt")
                 && !IsAdministrator() && TryStartElevated(args))
                 return;
-            try
+            bool createdNew;
+            using (Mutex singleInstance = new Mutex(true, "Local\\PixCakeMemExport.UI", out createdNew))
             {
-                Application.Run(new MainForm());
-            }
-            catch (Exception error)
-            {
-                MessageBox.Show("程序异常：" + error.Message, "PixCakeMemExport", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                if (!createdNew)
+                {
+                    MessageBox.Show("PixCake 编辑图提取已经在运行，请切换到已打开的窗口。", "PixCakeMemExport", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                    return;
+                }
+                try
+                {
+                    Application.Run(new MainForm());
+                }
+                catch (Exception error)
+                {
+                    MessageBox.Show("程序异常：" + error.Message, "PixCakeMemExport", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                }
             }
         }
 
@@ -129,10 +141,13 @@ namespace PixCakeMemExport
         private string lastLoggedArtifactSha = "";
         private bool bannerOverride;
         private bool hookBusy;
-        private bool startupHookAttempted;
         private readonly HookFeedbackTracker hookFeedback = new HookFeedbackTracker();
+        private readonly AutoHookPolicy autoHookPolicy = new AutoHookPolicy();
         private DateTime lastHookRefreshUtc = DateTime.MinValue;
+        private DateTime lastAutoInjectCheckUtc = DateTime.MinValue;
         private string lastHookLogText = "";
+        private int[] lastKnownPixcakePids = new int[0];
+        private double currentEffectiveThresholdPercent = 15.0;
 
         private TextBox txtOriginal;
         private NumericUpDown numThreshold;
@@ -147,6 +162,12 @@ namespace PixCakeMemExport
         private Button btnLog;
         private PictureBox originalPreviewBox;
         private PictureBox resultPreviewBox;
+        private FlowLayoutPanel candidatePanel;
+        private readonly List<ImageArtifact> candidateImages = new List<ImageArtifact>();
+        private readonly List<Image> candidateThumbnails = new List<Image>();
+        private readonly List<Button> candidateButtons = new List<Button>();
+        private int selectedCandidateIndex = -1;
+        private string candidateListKey = "";
         private ProgressBar progressBar;
         private Label lblProgressPercent;
         private Label lblState;
@@ -238,7 +259,7 @@ namespace PixCakeMemExport
             btnInjectHook.Click += new EventHandler(InjectHookClick);
             btnUnloadHook = MakeButton("卸载HOOK");
             btnUnloadHook.Click += new EventHandler(UnloadHookClick);
-            btnSave = MakeButton("保存 PNG...");
+            btnSave = MakeButton("保存所选 PNG...");
             btnSave.Click += new EventHandler(SaveClick);
             btnLog = MakeButton("导出日志");
             btnLog.Click += new EventHandler(ExportLogClick);
@@ -290,13 +311,14 @@ namespace PixCakeMemExport
             progressRow.Controls.Add(progressBar, 1, 0);
             progressRow.Controls.Add(lblProgressPercent, 2, 0);
 
-            // ---- Side-by-side previews ----
+            // ---- Original / candidate list / result previews ----
             TableLayoutPanel previews = new TableLayoutPanel();
             previews.Dock = DockStyle.Fill;
-            previews.ColumnCount = 2;
+            previews.ColumnCount = 3;
             previews.RowCount = 2;
-            previews.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50F));
-            previews.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50F));
+            previews.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 33.33F));
+            previews.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 33.34F));
+            previews.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 33.33F));
             previews.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             previews.RowStyles.Add(new RowStyle(SizeType.Percent, 100F));
             Label originalCaption = new Label();
@@ -305,6 +327,12 @@ namespace PixCakeMemExport
             originalCaption.Font = new Font(Font, FontStyle.Bold);
             originalCaption.ForeColor = Color.FromArgb(38, 58, 84);
             originalCaption.Margin = new Padding(3, 4, 0, 5);
+            Label candidateCaption = new Label();
+            candidateCaption.Text = "候选完整帧（点击选择）";
+            candidateCaption.AutoSize = true;
+            candidateCaption.Font = new Font(Font, FontStyle.Bold);
+            candidateCaption.ForeColor = Color.FromArgb(112, 76, 24);
+            candidateCaption.Margin = new Padding(7, 4, 0, 5);
             Label resultCaption = new Label();
             resultCaption.Text = "结果图（右侧）";
             resultCaption.AutoSize = true;
@@ -318,6 +346,16 @@ namespace PixCakeMemExport
             originalPreviewBox.BorderStyle = BorderStyle.FixedSingle;
             originalPreviewBox.Margin = new Padding(0, 0, 5, 0);
             originalPreviewBox.Paint += new PaintEventHandler(PreviewPaint);
+            candidatePanel = new FlowLayoutPanel();
+            candidatePanel.Dock = DockStyle.Fill;
+            candidatePanel.FlowDirection = FlowDirection.TopDown;
+            candidatePanel.WrapContents = false;
+            candidatePanel.AutoScroll = true;
+            candidatePanel.BackColor = Color.FromArgb(26, 28, 32);
+            candidatePanel.BorderStyle = BorderStyle.FixedSingle;
+            candidatePanel.Margin = new Padding(0, 0, 5, 0);
+            candidatePanel.Padding = new Padding(4);
+            candidatePanel.ClientSizeChanged += delegate(object sender, EventArgs args) { ResizeCandidateControls(); };
             resultPreviewBox = new PictureBox();
             resultPreviewBox.Dock = DockStyle.Fill;
             resultPreviewBox.SizeMode = PictureBoxSizeMode.Zoom;
@@ -326,9 +364,11 @@ namespace PixCakeMemExport
             resultPreviewBox.Margin = new Padding(5, 0, 0, 0);
             resultPreviewBox.Paint += new PaintEventHandler(PreviewPaint);
             previews.Controls.Add(originalCaption, 0, 0);
-            previews.Controls.Add(resultCaption, 1, 0);
+            previews.Controls.Add(candidateCaption, 1, 0);
+            previews.Controls.Add(resultCaption, 2, 0);
             previews.Controls.Add(originalPreviewBox, 0, 1);
-            previews.Controls.Add(resultPreviewBox, 1, 1);
+            previews.Controls.Add(candidatePanel, 1, 1);
+            previews.Controls.Add(resultPreviewBox, 2, 1);
 
             // ---- Status area ----
             TableLayoutPanel status = new TableLayoutPanel();
@@ -378,6 +418,7 @@ namespace PixCakeMemExport
             pollTimer.Start();
             FormClosing += new FormClosingEventHandler(MainFormClosing);
             UpdateControls();
+            RebuildCandidatePanel();
             AppendLog("界面启动：版本 " + Application.ProductVersion + "，系统 " + Environment.OSVersion + "，CLR " + Environment.Version);
             AppendLog("启动权限：" + (UiProgram.IsAdministrator() ? "管理员（High）" : "标准用户（非管理员）"));
         }
@@ -673,6 +714,8 @@ namespace PixCakeMemExport
             try
             {
                 List<HookProcessStatus> statuses = RuntimeWatermarkHook.GetPixCakeStatuses();
+                lastKnownPixcakePids = new int[statuses.Count];
+                for (int i = 0; i < statuses.Count; i++) lastKnownPixcakePids[i] = statuses[i].Pid;
                 string text;
                 Color color;
                 if (statuses.Count == 0)
@@ -851,35 +894,24 @@ namespace PixCakeMemExport
         }
 
 
-        private void AutoInjectHookOnStartup()
+        private void TryAutoInjectNewProcesses()
         {
-            hookFeedback.ResetActionFeedback();
+            if ((DateTime.UtcNow - lastAutoInjectCheckUtc).TotalMilliseconds < 2000) return;
+            lastAutoInjectCheckUtc = DateTime.UtcNow;
             try
             {
                 List<HookProcessStatus> statuses = RuntimeWatermarkHook.GetPixCakeStatuses();
-                if (statuses.Count == 0)
-                {
-                    AppendLog("启动自动注入：PixCake 未运行，跳过自动注入。");
-                    return;
-                }
                 List<HookProcessStatus> targets = new List<HookProcessStatus>();
-                string unsupportedError = null;
                 int totalEntries = 0;
                 foreach (HookProcessStatus status in statuses)
                 {
-                    if (status.State == "unsupported")
-                    {
-                        if (unsupportedError == null) unsupportedError = status.Error;
-                        continue;
-                    }
+                    if (status.Pid <= 0 || status.TargetCount == 0) continue;
+                    if (status.State != "original" && status.State != "partial" && status.State != "hooked") continue;
+                    if (!autoHookPolicy.TryClaim(status.Pid, status.StartTicks, status.Hooked)) continue;
                     targets.Add(status);
                     totalEntries += status.TargetCount;
                 }
-                if (targets.Count == 0)
-                {
-                    AppendLog("启动自动注入：当前 PixCake 未通过特征检查，未注入。" + (unsupportedError ?? ""));
-                    return;
-                }
+                if (targets.Count == 0) return;
                 int succeeded = 0, failed = 0; string firstFailure = null;
                 foreach (HookProcessStatus target in targets)
                 {
@@ -896,13 +928,13 @@ namespace PixCakeMemExport
                 if (failed == 0)
                 {
                     lblError.Text = "";
-                    lblMessage.Text = "已自动注入 HOOK：" + succeeded + " 个正在运行的 PixCake 进程（" + totalEntries + " 个水印入口）。关闭本程序时会自动卸载。";
+                    lblMessage.Text = "已自动注入 HOOK：" + succeeded + " 个 PixCake 进程（" + totalEntries + " 个水印入口）。请在 PixCake 中触发一次重渲染以刷新预览。";
                     AppendLog(lblMessage.Text);
                     hookFeedback.TrackActionFeedback(lblMessage.Text, lblError.Text);
                 }
                 else
                 {
-                    lblMessage.Text = "启动自动注入 HOOK 失败：" + failed + "/" + targets.Count + " 个进程。";
+                    lblMessage.Text = "自动注入 HOOK 失败：" + failed + "/" + targets.Count + " 个进程。";
                     lblError.ForeColor = Color.Firebrick;
                     lblError.Text = firstFailure ?? "未知错误";
                     AppendLog(lblMessage.Text + " " + (firstFailure ?? ""));
@@ -913,19 +945,25 @@ namespace PixCakeMemExport
             {
                 lblError.ForeColor = Color.Firebrick;
                 lblError.Text = error.Message;
-                AppendLog("启动自动注入 HOOK 异常：" + error.Message);
+                AppendLog("自动注入 HOOK 异常：" + error.Message);
                 hookFeedback.TrackActionFeedback(lblMessage.Text, lblError.Text);
             }
         }
 
+        private void ClearStaleResultForProcessChange()
+        {
+            if (lastArtifact == null || lastArtifact.Pid <= 0 || lastKnownPixcakePids.Length == 0) return;
+            if (Array.IndexOf(lastKnownPixcakePids, lastArtifact.Pid) >= 0) return;
+            ClearResultPreview();
+            lblDetails.Text = "PixCake 进程已更换，旧结果已清除；请重新内存扫描。";
+            AppendLog("PixCake 进程已更换，已清除上一进程的结果预览。");
+        }
+
         private void PollTimerTick(object sender, EventArgs e)
         {
-            if (!startupHookAttempted)
-            {
-                startupHookAttempted = true;
-                AutoInjectHookOnStartup();
-            }
+            TryAutoInjectNewProcesses();
             RefreshHookStatus();
+            ClearStaleResultForProcessChange();
             if (session == null) return;
             try
             {
@@ -941,6 +979,7 @@ namespace PixCakeMemExport
                 double effectiveThresholdPercent = (double)numThreshold.Value;
                 if (snapshot.ContainsKey("effectiveThresholdPercent") && snapshot["effectiveThresholdPercent"] != null)
                     effectiveThresholdPercent = Convert.ToDouble(snapshot["effectiveThresholdPercent"]);
+                currentEffectiveThresholdPercent = effectiveThresholdPercent;
                 SetProgress(percent);
                 lblMessage.Text = message ?? "";
                 lblError.Text = lastError ?? "";
@@ -998,33 +1037,24 @@ namespace PixCakeMemExport
                     bannerOverride = false;
                 }
 
-                ImageArtifact artifact = session.WaitForImage(0);
-                if (artifact == null)
+                List<ImageArtifact> freshCandidates = FilterCandidatesForCurrentProcesses(session.WaitForCandidates(0));
+                if (freshCandidates == null || freshCandidates.Count == 0)
                 {
-                    if (lastArtifact != null) ClearResultPreview();
+                    if (lastArtifact != null || candidateImages.Count > 0) ClearResultPreview();
                     lblDetails.Text = manualScanMode ? "正在并行扫描内存..." : "尚未提取到可用图片。";
                     if (manualScanMode && completed) FinishManualScan();
                     else UpdateControls();
                     return;
                 }
-                if (!ReferenceEquals(artifact, lastArtifact) || artifact.Sha256 != lastShownSha)
+                ApplyCandidateImages(freshCandidates);
+                ImageArtifact artifact = lastArtifact;
+                if (artifact == null)
                 {
-                    using (MemoryStream stream = new MemoryStream(artifact.Png))
-                    using (Image decoded = Image.FromStream(stream))
-                    {
-                        Image next = new Bitmap(decoded);
-                        Image old = resultPreviewBox.Image;
-                        resultPreviewBox.Image = next;
-                        if (old != null) old.Dispose();
-                    }
-                    lastArtifact = artifact; lastShownSha = artifact.Sha256;
-                    resultPreviewBox.Invalidate();
+                    lblDetails.Text = manualScanMode ? "正在并行扫描内存..." : "尚未提取到可用图片。";
+                    if (manualScanMode && completed) FinishManualScan();
+                    else UpdateControls();
+                    return;
                 }
-                lblDetails.Text = string.Format("预览 {0}×{1} | 原图误差：{2:F2}% | SHA-256：{3}...",
-                    artifact.Width, artifact.Height, artifact.OriginalErrorPercent,
-                    artifact.Sha256.Substring(0, Math.Min(16, artifact.Sha256.Length)));
-                if (effectiveThresholdPercent > (double)numThreshold.Value + 0.05)
-                    lblDetails.Text += " | 自动阈值：" + effectiveThresholdPercent.ToString("0.0") + "%";
                 if (artifact.Sha256 != lastLoggedArtifactSha)
                 {
                     lastLoggedArtifactSha = artifact.Sha256;
@@ -1041,6 +1071,211 @@ namespace PixCakeMemExport
                 lblError.Text = "界面刷新异常：" + error.Message;
                 AppendLog("界面刷新异常：" + error);
             }
+        }
+
+        private void ClearCandidatePanel()
+        {
+            if (candidatePanel == null) return;
+            List<Control> old = new List<Control>();
+            foreach (Control control in candidatePanel.Controls) old.Add(control);
+            candidatePanel.Controls.Clear();
+            foreach (Control control in old) control.Dispose();
+            foreach (Image image in candidateThumbnails) image.Dispose();
+            candidateThumbnails.Clear();
+            candidateButtons.Clear();
+        }
+
+        private void ResizeCandidateControls()
+        {
+            if (candidatePanel == null) return;
+            int width = Math.Max(120, candidatePanel.ClientSize.Width - candidatePanel.Padding.Horizontal
+                - SystemInformation.VerticalScrollBarWidth - 4);
+            foreach (Control control in candidatePanel.Controls)
+            {
+                if (control is Button)
+                {
+                    control.Width = width;
+                    control.Height = Math.Max(100, Font.Height * 4 + 24);
+                }
+                else if (control is Label)
+                {
+                    control.Width = width;
+                    control.Height = Math.Max(120, candidatePanel.ClientSize.Height - 20);
+                }
+            }
+        }
+
+        private static Image LoadThumbnail(byte[] png, int maxSide)
+        {
+            using (MemoryStream stream = new MemoryStream(png))
+            using (Image source = Image.FromStream(stream))
+            {
+                double scale = Math.Min(1.0, (double)maxSide / Math.Max(source.Width, source.Height));
+                int width = Math.Max(1, (int)Math.Round(source.Width * scale));
+                int height = Math.Max(1, (int)Math.Round(source.Height * scale));
+                Bitmap thumbnail = new Bitmap(width, height, PixelFormat.Format24bppRgb);
+                using (Graphics g = Graphics.FromImage(thumbnail))
+                {
+                    g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+                    g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+                    g.CompositingQuality = CompositingQuality.HighQuality;
+                    g.DrawImage(source, new Rectangle(0, 0, width, height));
+                }
+                return thumbnail;
+            }
+        }
+
+        private static string BuildCandidateListKey(List<ImageArtifact> artifacts)
+        {
+            StringBuilder builder = new StringBuilder();
+            if (artifacts != null)
+            {
+                foreach (ImageArtifact artifact in artifacts)
+                {
+                    builder.Append(artifact.Sha256).Append('|').Append(artifact.Pid).Append('|')
+                        .Append(artifact.Format).Append('|').Append(artifact.OriginalErrorPercent.ToString("F4", CultureInfo.InvariantCulture)).Append('|');
+                    if (artifact.Addresses != null && artifact.Addresses.Length > 0) builder.Append(artifact.Addresses[0]);
+                    builder.Append(';');
+                }
+            }
+            return builder.ToString();
+        }
+
+        private void RebuildCandidatePanel()
+        {
+            if (candidatePanel == null) return;
+            ClearCandidatePanel();
+            if (candidateImages.Count == 0)
+            {
+                Label placeholder = new Label();
+                placeholder.Text = "等待或扫描后显示完整候选图。\r\n默认选中第 1 个；点击其它候选可切换右侧结果与保存内容。";
+                placeholder.TextAlign = ContentAlignment.MiddleCenter;
+                placeholder.ForeColor = Color.Gainsboro;
+                placeholder.BackColor = Color.Transparent;
+                placeholder.Margin = new Padding(0);
+                candidatePanel.Controls.Add(placeholder);
+                ResizeCandidateControls();
+                return;
+            }
+            int thumbnailSide = 84;
+            for (int i = 0; i < candidateImages.Count; i++)
+            {
+                ImageArtifact artifact = candidateImages[i];
+                Button button = new Button();
+                button.UseMnemonic = false;
+                button.FlatStyle = FlatStyle.Flat;
+                button.FlatAppearance.BorderSize = 1;
+                button.BackColor = Color.FromArgb(38, 42, 48);
+                button.ForeColor = Color.WhiteSmoke;
+                button.Font = Font;
+                button.TextAlign = ContentAlignment.MiddleLeft;
+                button.TextImageRelation = TextImageRelation.ImageBeforeText;
+                button.ImageAlign = ContentAlignment.MiddleLeft;
+                button.Padding = new Padding(4);
+                button.Margin = new Padding(0, 0, 0, 4);
+                button.UseVisualStyleBackColor = false;
+                button.Text = "#" + (i + 1).ToString(CultureInfo.InvariantCulture) + (i == 0 ? "（默认）" : "") + "\n"
+                    + artifact.Width.ToString(CultureInfo.InvariantCulture) + "×" + artifact.Height.ToString(CultureInfo.InvariantCulture)
+                    + " · 误差 " + artifact.OriginalErrorPercent.ToString("F2", CultureInfo.InvariantCulture) + "%\n"
+                    + artifact.Format + " · " + artifact.Sha256.Substring(0, Math.Min(12, artifact.Sha256.Length)) + "…\n"
+                    + (artifact.Addresses != null && artifact.Addresses.Length > 0 ? "地址 " + artifact.Addresses[0] : "地址 -");
+                try
+                {
+                    button.Image = LoadThumbnail(artifact.Png, thumbnailSide);
+                    candidateThumbnails.Add(button.Image);
+                }
+                catch { }
+                int index = i;
+                button.Click += delegate(object sender, EventArgs args) { SelectCandidate(index, true); };
+                candidateButtons.Add(button);
+                candidatePanel.Controls.Add(button);
+            }
+            ResizeCandidateControls();
+            UpdateCandidateSelectionVisuals();
+        }
+
+        private void UpdateCandidateSelectionVisuals()
+        {
+            for (int i = 0; i < candidateButtons.Count; i++)
+            {
+                Button button = candidateButtons[i];
+                bool selected = i == selectedCandidateIndex;
+                button.BackColor = selected ? Color.FromArgb(24, 92, 63) : Color.FromArgb(38, 42, 48);
+                button.ForeColor = selected ? Color.White : Color.WhiteSmoke;
+                button.FlatAppearance.BorderColor = selected ? Color.FromArgb(94, 184, 131) : Color.FromArgb(72, 76, 84);
+            }
+        }
+
+        private void UpdateCandidateDetails()
+        {
+            if (lastArtifact == null || selectedCandidateIndex < 0 || selectedCandidateIndex >= candidateImages.Count) return;
+            lblDetails.Text = string.Format(CultureInfo.InvariantCulture,
+                "候选 {0}/{1} | PID {2} | 预览 {3}×{4} | 原图误差：{5:F2}% | SHA-256：{6}...",
+                selectedCandidateIndex + 1, candidateImages.Count, lastArtifact.Pid, lastArtifact.Width, lastArtifact.Height,
+                lastArtifact.OriginalErrorPercent, lastArtifact.Sha256.Substring(0, Math.Min(16, lastArtifact.Sha256.Length)));
+            if (currentEffectiveThresholdPercent > (double)numThreshold.Value + 0.05)
+                lblDetails.Text += " | 自动阈值：" + currentEffectiveThresholdPercent.ToString("0.0", CultureInfo.InvariantCulture) + "%";
+        }
+
+        private void SelectCandidate(int index, bool userAction)
+        {
+            if (index < 0 || index >= candidateImages.Count) return;
+            selectedCandidateIndex = index;
+            ImageArtifact artifact = candidateImages[index];
+            lastArtifact = artifact;
+            if (artifact.Sha256 != lastShownSha || resultPreviewBox.Image == null)
+            {
+                using (MemoryStream stream = new MemoryStream(artifact.Png))
+                using (Image decoded = Image.FromStream(stream))
+                {
+                    Image next = new Bitmap(decoded);
+                    Image old = resultPreviewBox.Image;
+                    resultPreviewBox.Image = next;
+                    if (old != null) old.Dispose();
+                }
+                lastShownSha = artifact.Sha256;
+                resultPreviewBox.Invalidate();
+            }
+            UpdateCandidateSelectionVisuals();
+            UpdateCandidateDetails();
+            if (userAction)
+            {
+                AppendLog(string.Format(CultureInfo.InvariantCulture,
+                    "选择候选 #{0}/{1}：PID={2} | SHA-256={3} | 格式={4} | 地址={5}| 原图误差={6:F2}%",
+                    selectedCandidateIndex + 1, candidateImages.Count, artifact.Pid, artifact.Sha256, artifact.Format,
+                    artifact.Addresses != null && artifact.Addresses.Length > 0 ? artifact.Addresses[0] : "", artifact.OriginalErrorPercent));
+                lastLoggedArtifactSha = artifact.Sha256;
+            }
+            UpdateControls();
+        }
+
+        private void ApplyCandidateImages(List<ImageArtifact> artifacts)
+        {
+            string previousSha = selectedCandidateIndex >= 0 && selectedCandidateIndex < candidateImages.Count
+                ? candidateImages[selectedCandidateIndex].Sha256 : "";
+            string nextKey = BuildCandidateListKey(artifacts);
+            bool changed = nextKey != candidateListKey;
+            candidateListKey = nextKey;
+            candidateImages.Clear();
+            if (artifacts != null) candidateImages.AddRange(artifacts);
+            if (changed) RebuildCandidatePanel();
+            if (candidateImages.Count == 0) { selectedCandidateIndex = -1; return; }
+            int index = 0;
+            if (previousSha.Length > 0)
+            {
+                for (int i = 0; i < candidateImages.Count; i++)
+                    if (candidateImages[i].Sha256 == previousSha) { index = i; break; }
+            }
+            SelectCandidate(index, false);
+        }
+
+        private List<ImageArtifact> FilterCandidatesForCurrentProcesses(List<ImageArtifact> artifacts)
+        {
+            if (artifacts == null || artifacts.Count == 0 || lastKnownPixcakePids.Length == 0) return artifacts;
+            List<ImageArtifact> filtered = new List<ImageArtifact>();
+            foreach (ImageArtifact artifact in artifacts)
+                if (artifact.Pid <= 0 || Array.IndexOf(lastKnownPixcakePids, artifact.Pid) >= 0) filtered.Add(artifact);
+            return filtered;
         }
 
         private void FinishManualScan()
@@ -1131,6 +1366,9 @@ namespace PixCakeMemExport
             try { report.AppendLine("PixCake PID：" + MemorySession.ResolvePixcakePid(0)); }
             catch (Exception error) { report.AppendLine("PixCake PID 获取失败：" + error.Message); }
             report.AppendLine("原图：" + txtOriginal.Text);
+            report.AppendLine("候选图数量：" + candidateImages.Count);
+            report.AppendLine("当前选中候选：" + (selectedCandidateIndex >= 0 ? (selectedCandidateIndex + 1).ToString() : "无")
+                + " | " + (lastArtifact == null ? "" : lastArtifact.Sha256));
             report.AppendLine("匹配阈值 %：" + numThreshold.Value.ToString("0.0"));
             report.AppendLine("扫描间隔 ms：" + numInterval.Value.ToString("0"));
             report.AppendLine("当前状态：" + lblState.Text);
@@ -1158,7 +1396,7 @@ namespace PixCakeMemExport
             if (lastArtifact == null || resultPreviewBox.Image == null) return;
             using (SaveFileDialog dialog = new SaveFileDialog())
             {
-                dialog.Title = "保存编辑图";
+                dialog.Title = "保存所选的编辑图";
                 dialog.Filter = "PNG 图片|*.png";
                 dialog.FileName = "PixCake_编辑图_" + DateTime.Now.ToString("yyyyMMdd_HHmmss") + ".png";
                 dialog.OverwritePrompt = true;
@@ -1198,6 +1436,11 @@ namespace PixCakeMemExport
             if (old != null) old.Dispose();
             lastArtifact = null;
             lastShownSha = "";
+            candidateImages.Clear();
+            selectedCandidateIndex = -1;
+            candidateListKey = "";
+            lastLoggedArtifactSha = "";
+            RebuildCandidatePanel();
             resultPreviewBox.Invalidate();
             UpdateControls();
         }

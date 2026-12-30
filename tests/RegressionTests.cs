@@ -125,8 +125,9 @@ internal static class RegressionTests
             && partialHook.TargetCount == 3, "a partially hooked process still requires automatic cleanup");
 
         // Only the main PixCake executables should be accepted; helper processes must not be.
-        Check(MemorySession.IsPixcakeProcessName("pixcake.exe") && MemorySession.IsPixcakeProcessName("pickcake.exe"),
-            "main PixCake executable names are accepted");
+        Check(MemorySession.IsPixcakeProcessName("pixcake.exe") && MemorySession.IsPixcakeProcessName("PIXCAKE.EXE"),
+            "only the exact pixcake.exe process name is accepted");
+        Check(!MemorySession.IsPixcakeProcessName("pickcake.exe"), "pickcake.exe is not treated as PixCake");
         Check(MemorySession.IsPixcakeProcessName("C:\\Program Files\\pickcake\\pixcake_2\\pixcake.exe"),
             "full path to pixcake.exe is accepted");
         Check(!MemorySession.IsPixcakeProcessName("pixcake-mcp.exe"),
@@ -135,6 +136,16 @@ internal static class RegressionTests
             "pix-worker is not treated as the main process");
         Check(!MemorySession.IsPixcakeProcessName("PixCakeMemExport.exe"),
             "this exporter is not treated as PixCake");
+
+        // Auto-injection is one-shot per process lifetime, including reused PIDs.
+        AutoHookPolicy autoPolicy = new AutoHookPolicy();
+        Check(autoPolicy.TryClaim(10, 123, false), "a new original process requests automatic injection");
+        Check(!autoPolicy.TryClaim(10, 123, false), "the same process lifetime is not injected repeatedly");
+        Check(autoPolicy.TryClaim(11, 123, false), "a new PID requests automatic injection");
+        Check(autoPolicy.TryClaim(10, 124, false), "a reused PID with a new start time is a new lifetime");
+        AutoHookPolicy alreadyHooked = new AutoHookPolicy();
+        Check(!alreadyHooked.TryClaim(12, 456, true), "an already fully hooked process needs no automatic injection");
+        Check(!alreadyHooked.TryClaim(12, 456, false), "a manually unloaded, already handled process is not auto-reinjected");
 
         // HOOK feedback must be cleared when the live process/HOOK state changes, but not during a scan session.
         HookFeedbackTracker tracker = new HookFeedbackTracker();
@@ -171,6 +182,10 @@ internal static class RegressionTests
         Check(selected.Edited && selected.Image != null, "scanner returns a complete edit candidate");
         Check(selected.Image != null && selected.Image.Addresses.Length > 0 && selected.Image.Addresses[0] == "0x300000",
             "scanner keeps the newest state instead of blindly choosing the lowest error");
+        Check(selected.Candidates != null && selected.Candidates.Count == 2,
+            "scanner exposes every complete edited frame as a selectable candidate");
+        Check(selected.Candidates[0].Sha256 == selected.Image.Sha256 && selected.Candidates[1].Sha256 == PixelMath.Sha256Hex(olderEdit),
+            "the default candidate is first and older complete edits remain selectable");
 
         // A sparse brightening overlay is a watermark copy of a clean frame, not a newer edit.
         byte[] cleanEdit = MakePhoto(width, height, 4);
@@ -196,6 +211,9 @@ internal static class RegressionTests
         Check(twinSelected.Image != null && twinSelected.Image.Addresses[0] == "0x400000"
             && twinSelected.Image.Sha256 == PixelMath.Sha256Hex(cleanEdit),
             "scanner prefers the clean twin over a higher-address watermark copy");
+        Check(twinSelected.Candidates != null && twinSelected.Candidates.Count == 2
+            && twinSelected.Candidates[0].Sha256 == PixelMath.Sha256Hex(cleanEdit),
+            "the clean default remains first while the other complete frame stays selectable");
 
         // A real newer edit can also look like a sparse overlay relative to an older
         // clean state. Only the newest preview may substitute its clean twin; a subtle
@@ -233,6 +251,8 @@ internal static class RegressionTests
         ScanOutcome stateSelected = ImageScanner.Analyze(stateHits, width, height);
         Check(stateSelected.Image != null && stateSelected.Image.Sha256 == PixelMath.Sha256Hex(cleanStateB),
             "scanner keeps the clean frame of the newest edit state");
+        Check(stateSelected.Candidates != null && stateSelected.Candidates.Count == 3,
+            "all distinct complete edit states are listed for manual confirmation");
 
         // A higher-address RGBA buffer with a worse match is a compositor intermediate, not the result.
         byte[] rgbaAtlas = MakePhoto(width, height, 6);
@@ -246,11 +266,14 @@ internal static class RegressionTests
         Check(formatSelected.Image != null && formatSelected.Image.Format == "RGB24"
             && formatSelected.Image.Addresses[0] == "0x400000",
             "scanner avoids a higher-address intermediate pixel format");
+        Check(formatSelected.Candidates != null && formatSelected.Candidates.Count == 2,
+            "alternative pixel-format frames remain selectable without changing the default");
 
         List<CandidateHit> originalOnly = new List<CandidateHit>();
         originalOnly.Add(Hit(originalRgb, 0x100000, 0.0));
         ScanOutcome only = ImageScanner.Analyze(originalOnly, width, height);
         Check(!only.Edited && only.Image != null, "original-only cache is not published as an edited image");
+        Check(only.Candidates == null || only.Candidates.Count == 0, "original-only cache exposes no edited candidates");
 
         Console.WriteLine(failures == 0 ? "ALL REGRESSION TESTS PASSED" : failures.ToString() + " REGRESSION TEST(S) FAILED");
         return failures == 0 ? 0 : 1;

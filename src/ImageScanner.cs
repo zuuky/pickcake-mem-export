@@ -24,6 +24,7 @@ namespace PixCakeMemExport
         public bool FoundOriginal;
         public bool Cancelled;
         public ScannedImage Image;
+        public List<ScannedImage> Candidates;
         public string Summary = "";
         public string[] HitFormats;
         public bool UsedRelaxed;
@@ -70,6 +71,7 @@ namespace PixCakeMemExport
 
         private const ulong ScanGrid = 1024UL * 1024UL;
         private const long MaxBufferBytes = 400L * 1024 * 1024;
+        internal const int MaxCandidateImages = 8;
 
         public static ScanOutcome Scan(MemorySession memory, OriginalImage original, PreviewSize size, double thresholdPercent,
             Action<int, string> progress, Func<bool> cancelled, string[] allowedFormats = null, bool relaxedOnly = false,
@@ -682,12 +684,13 @@ namespace PixCakeMemExport
                 valid.Add(variant);
             }
             ImageVariant chosen = null;
+            string preferredFormat = null;
+            ImageVariant preview = null;
             if (valid.Count > 0)
             {
                 // The app can expose the same frame in multiple pixel formats. Pick the
                 // format whose best variant is closest to the original; a higher-address
                 // RGBA/RGBX buffer can be a stale compositor atlas.
-                string preferredFormat = null;
                 double bestFormatError = double.MaxValue;
                 ulong bestFormatAddress = 0;
                 foreach (ImageVariant variant in valid)
@@ -704,7 +707,6 @@ namespace PixCakeMemExport
                 // clean frame it was made from; prefer that cleaner twin. Only the newest
                 // frame's twin is considered so a real, subtle newer edit is never mistaken
                 // for (and replaced by) an older clean state.
-                ImageVariant preview = null;
                 foreach (ImageVariant variant in valid)
                 {
                     if (!string.Equals(variant.Format, preferredFormat, StringComparison.Ordinal)) continue;
@@ -730,23 +732,68 @@ namespace PixCakeMemExport
                 incomplete.Summary = "已找到编辑候选，但完整帧校验未通过（疑似渲染中间帧）；继续检测中...";
                 return incomplete;
             }
-            chosen.Addresses.Sort();
-            ScannedImage image = new ScannedImage();
-            image.Rgb = chosen.Rgb;
-            image.Width = width; image.Height = height;
-            image.Sha256 = PixelMath.Sha256Hex(chosen.Rgb);
-            image.Format = chosen.Format;
-            List<string> addresses = new List<string>();
-            foreach (ulong address in chosen.Addresses) addresses.Add("0x" + address.ToString("X", CultureInfo.InvariantCulture));
-            image.Addresses = addresses.ToArray();
-            image.OriginalErrorPercent = chosen.OriginalError * 100.0 / 255.0;
+            List<ScannedImage> candidates = BuildCandidates(chosen, preferredFormat, cleanBase,
+                cleanBaseIsOriginal, valid, width, height);
+            ScannedImage image = candidates[0];
             ScanOutcome outcome = new ScanOutcome();
             outcome.Edited = true;
             outcome.FoundOriginal = true;
             outcome.Image = image;
-            outcome.Summary = "已提取最新完整编辑缓存（原图误差 "
+            outcome.Candidates = candidates;
+            outcome.Summary = "已提取 " + candidates.Count.ToString(CultureInfo.InvariantCulture)
+                + " 个完整候选，默认选中第 1 个（原图误差 "
                 + image.OriginalErrorPercent.ToString("F2", CultureInfo.InvariantCulture) + "%）。";
             return outcome;
+        }
+
+        private static List<ScannedImage> BuildCandidates(ImageVariant chosen, string preferredFormat,
+            ImageVariant cleanBase, bool cleanBaseIsOriginal, List<ImageVariant> valid, int width, int height)
+        {
+            List<ImageVariant> alternatives = new List<ImageVariant>();
+            foreach (ImageVariant variant in valid)
+            {
+                if (ReferenceEquals(variant, chosen)) continue;
+                if (cleanBaseIsOriginal && ReferenceEquals(variant, cleanBase)) continue;
+                alternatives.Add(variant);
+            }
+            alternatives.Sort(delegate(ImageVariant a, ImageVariant b)
+            {
+                bool aPreferred = string.Equals(a.Format, preferredFormat, StringComparison.Ordinal);
+                bool bPreferred = string.Equals(b.Format, preferredFormat, StringComparison.Ordinal);
+                if (aPreferred != bPreferred) return aPreferred ? -1 : 1;
+                int compare = b.MaxAddress.CompareTo(a.MaxAddress);
+                if (compare != 0) return compare;
+                compare = a.OriginalError.CompareTo(b.OriginalError);
+                if (compare != 0) return compare;
+                return string.CompareOrdinal(a.Hash, b.Hash);
+            });
+            List<ImageVariant> ordered = new List<ImageVariant>();
+            if (chosen != null) ordered.Add(chosen);
+            ordered.AddRange(alternatives);
+            List<ScannedImage> result = new List<ScannedImage>();
+            HashSet<string> hashes = new HashSet<string>(StringComparer.Ordinal);
+            foreach (ImageVariant variant in ordered)
+            {
+                if (!hashes.Add(variant.Hash)) continue;
+                result.Add(ToScannedImage(variant, width, height));
+                if (result.Count >= MaxCandidateImages) break;
+            }
+            return result;
+        }
+
+        private static ScannedImage ToScannedImage(ImageVariant variant, int width, int height)
+        {
+            variant.Addresses.Sort();
+            ScannedImage image = new ScannedImage();
+            image.Rgb = variant.Rgb;
+            image.Width = width; image.Height = height;
+            image.Sha256 = variant.Hash;
+            image.Format = variant.Format;
+            List<string> addresses = new List<string>();
+            foreach (ulong address in variant.Addresses) addresses.Add("0x" + address.ToString("X", CultureInfo.InvariantCulture));
+            image.Addresses = addresses.ToArray();
+            image.OriginalErrorPercent = variant.OriginalError * 100.0 / 255.0;
+            return image;
         }
 
         private static bool AreWatermarkTwins(ImageVariant a, ImageVariant b, int width, int height)

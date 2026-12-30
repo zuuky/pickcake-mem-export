@@ -9,6 +9,7 @@ $sources = @(
     (Join-Path $root "src\PixelImage.cs"),
     (Join-Path $root "src\MemoryReader.cs"),
     (Join-Path $root "src\RuntimeWatermarkHook.cs"),
+    (Join-Path $root "src\AutoHookPolicy.cs"),
     (Join-Path $root "src\HookFeedbackTracker.cs"),
     (Join-Path $root "src\ImageScanner.cs"),
     (Join-Path $tests "RegressionTests.cs")

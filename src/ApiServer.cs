@@ -1,3 +1,4 @@
+#if PIXCAKE_ENABLE_LOCAL_API
 using System;
 using System.Collections.Generic;
 using System.Globalization;
@@ -157,7 +158,7 @@ namespace PixCakeMemExport
         {
             Dictionary<string, object> data = new Dictionary<string, object>();
             data["name"] = "PixCakeMemExport API";
-            data["version"] = "3.2.13";
+            data["version"] = "3.2.14";
             data["endpoints"] = new string[] { "GET /health", "GET /v1/sessions", "POST /v1/sessions", "GET /v1/sessions/{id}", "GET /v1/sessions/{id}/image", "DELETE /v1/sessions/{id}" };
             return Reply.Json(200, data);
         }
@@ -169,7 +170,7 @@ namespace PixCakeMemExport
             Dictionary<string, object> data = new Dictionary<string, object>();
             data["ok"] = true;
             data["name"] = "PixCakeMemExport API";
-            data["version"] = "3.2.13";
+            data["version"] = "3.2.14";
             data["pid"] = ownPid;
             data["uptimeSeconds"] = Math.Round((DateTime.UtcNow - startedUtc).TotalSeconds, 1);
             data["pixcakePids"] = pids;
@@ -337,10 +338,6 @@ namespace PixCakeMemExport
         {
             HttpListenerResponse response = context.Response;
             response.StatusCode = reply.Status;
-            response.Headers["Access-Control-Allow-Origin"] = "*";
-            response.Headers["Access-Control-Allow-Methods"] = "GET, POST, DELETE, OPTIONS";
-            response.Headers["Access-Control-Allow-Headers"] = "Content-Type, If-None-Match";
-            response.Headers["Access-Control-Expose-Headers"] = "ETag, X-Image-Sha256, Location";
             if (reply.ContentType != null) response.ContentType = reply.ContentType;
             foreach (KeyValuePair<string, string> header in reply.Headers) response.Headers[header.Key] = header.Value;
             long length = reply.Body != null ? reply.Body.Length : 0;
@@ -349,3 +346,4 @@ namespace PixCakeMemExport
         }
     }
 }
+#endif

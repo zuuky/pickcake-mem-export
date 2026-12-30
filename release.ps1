@@ -88,6 +88,9 @@ if (-not $SkipTests) {
     Write-Host "运行核心测试..."
     & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $root "tests\unit_regression.ps1")
     if ($LASTEXITCODE -ne 0) { throw "核心测试失败，未提交。" }
+    Write-Host "运行实机 Hook 门禁..."
+    & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $root "tests\live_hook_gate.ps1")
+    if ($LASTEXITCODE -ne 0) { throw "实机 Hook 门禁失败，未提交。" }
 }
 
 & git add -A
