@@ -61,6 +61,8 @@ Replace-Version "src\UserInterface.cs" ('AssemblyVersion("' + $oldFull + '")') (
 Replace-Version "src\UserInterface.cs" ('AssemblyFileVersion("' + $oldFull + '")') ('AssemblyFileVersion("' + $newFull + '")')
 Replace-Version "src\Program.cs" ('AssemblyVersion("' + $oldFull + '")') ('AssemblyVersion("' + $newFull + '")')
 Replace-Version "src\Program.cs" ('AssemblyFileVersion("' + $oldFull + '")') ('AssemblyFileVersion("' + $newFull + '")')
+Replace-Version "src\RuntimeHookMain.cs" ('AssemblyVersion("' + $oldFull + '")') ('AssemblyVersion("' + $newFull + '")')
+Replace-Version "src\RuntimeHookMain.cs" ('AssemblyFileVersion("' + $oldFull + '")') ('AssemblyFileVersion("' + $newFull + '")')
 Replace-Version "src\Program.cs" ('PixCakeMemExport API ' + $oldShort) ('PixCakeMemExport API ' + $newShort) 3
 Replace-Version "src\ApiServer.cs" ('data["version"] = "' + $oldShort + '"') ('data["version"] = "' + $newShort + '"') 2
 Replace-Version "src\app.manifest" ('version="' + $oldFull + '"') ('version="' + $newFull + '"')
@@ -69,6 +71,7 @@ Replace-Version "README.md" ('PixCake 无水印图片提取 v' + $oldFull) ('Pix
 Replace-Version "README.md" ('健康检查（' + $oldShort + '）') ('健康检查（' + $newShort + '）')
 Replace-Version "README.md" ('- UI：`PixCakeMemExport.exe` ' + $oldFull) ('- UI：`PixCakeMemExport.exe` ' + $newFull)
 Replace-Version "README.md" ('- API（源码保留；当前 `build.ps1` 不生成）：`PixCakeMemExport.Api.exe` ' + $oldFull) ('- API（源码保留；当前 `build.ps1` 不生成）：`PixCakeMemExport.Api.exe` ' + $newFull)
+Replace-Version "README.md" ('- Hook：`PixCakeRuntimeHook.exe` ' + $oldFull) ('- Hook：`PixCakeRuntimeHook.exe` ' + $newFull)
 
 $leftovers = @()
 foreach ($rel in @("src", "tests")) {
@@ -103,4 +106,3 @@ if (-not $SkipPush) {
     if ($LASTEXITCODE -ne 0) { throw "git push 失败；提交已保留在本地，请检查 GitHub 认证与网络后重试。" }
     Write-Host "已推送 GitHub：$newFull"
 }
-

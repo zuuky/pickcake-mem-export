@@ -72,6 +72,7 @@ namespace PixCakeMemExport
         private string scanProgressText = "等待检索";
         private int scanProgress;
         private int lastPid;
+        private bool lastHookActive;
         private int missStreak;
         private string[] preferredFormats;
         private int restrictedSinceFull;
@@ -149,6 +150,7 @@ namespace PixCakeMemExport
                 data["effectiveThresholdPercent"] = activeThresholdPercent;
                 data["intervalMs"] = intervalMs;
                 data["pid"] = lastPid > 0 ? lastPid : requestedPid;
+                data["hookActive"] = lastHookActive;
                 data["createdAt"] = ImageArtifact.TimeText(createdUtc);
                 data["updatedAt"] = ImageArtifact.TimeText(updatedUtc);
                 data["lastScanAt"] = lastScanUtc.HasValue ? ImageArtifact.TimeText(lastScanUtc.Value) : null;
@@ -197,12 +199,16 @@ namespace PixCakeMemExport
                         updatedUtc = DateTime.UtcNow;
                     }
                     int pid = MemorySession.ResolvePixcakePid(requestedPid);
+                    bool hookActive = RuntimeWatermarkHook.IsHooked(pid);
                     lock (sync)
                     {
                         lastPid = pid;
+                        lastHookActive = hookActive;
                         scanProgress = 0;
                         scanProgressText = "准备并行检索内存...";
-                        message = "已连接 PID " + pid.ToString() + "，准备并行检索内存...";
+                        message = "已连接 PID " + pid.ToString() + (hookActive
+                            ? "，PixCake 原生 Hook 已生效，准备并行检索内存..."
+                            : "，原生 Hook 未生效，将按兼容模式处理...");
                         updatedUtc = DateTime.UtcNow;
                     }
                     ScanOutcome outcome;
@@ -211,7 +217,7 @@ namespace PixCakeMemExport
                     using (MemorySession memory = MemorySession.Open(pid))
                     {
                         outcome = ImageScanner.Scan(memory, original, preview, activeThresholdPercent, UpdateScanProgress,
-                            delegate { return stopping; }, scanFormats, relaxedOnly, true);
+                            delegate { return stopping; }, scanFormats, relaxedOnly, true, hookActive);
                     }
                     if (outcome.Cancelled || stopping) break;
                     if (outcome.ThresholdAutoRaised && outcome.EffectiveThresholdPercent > activeThresholdPercent)

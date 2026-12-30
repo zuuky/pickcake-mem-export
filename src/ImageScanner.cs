@@ -77,7 +77,7 @@ namespace PixCakeMemExport
 
         public static ScanOutcome Scan(MemorySession memory, OriginalImage original, PreviewSize size, double thresholdPercent,
             Action<int, string> progress, Func<bool> cancelled, string[] allowedFormats = null, bool relaxedOnly = false,
-            bool autoThreshold = false)
+            bool autoThreshold = false, bool skipWatermarkRemoval = false)
         {
             if (memory == null || original == null || size == null) throw new ArgumentNullException();
             if (thresholdPercent < 0.1 || thresholdPercent > 100.0) throw new ArgumentOutOfRangeException("thresholdPercent");
@@ -166,7 +166,7 @@ namespace PixCakeMemExport
                     List<string> hitFormats = new List<string>();
                     foreach (CandidateHit hit in allHits) if (!hitFormats.Contains(hit.Format)) hitFormats.Add(hit.Format);
                     foreach (string format in hitFormats) if (!observedFormats.Contains(format)) observedFormats.Add(format);
-                    ScanOutcome result = Analyze(allHits, original, width, height);
+                    ScanOutcome result = Analyze(allHits, original, width, height, skipWatermarkRemoval);
                     result.HitFormats = observedFormats.ToArray();
                     result.UsedRelaxed = relaxed;
                     result.EffectiveThresholdPercent = currentThresholdPercent;
@@ -647,7 +647,7 @@ namespace PixCakeMemExport
             return resolved;
         }
 
-        private static ScanOutcome Analyze(List<CandidateHit> hits, OriginalImage original, int width, int height)
+        private static ScanOutcome Analyze(List<CandidateHit> hits, OriginalImage original, int width, int height, bool skipWatermarkRemoval)
         {
             if (hits == null || hits.Count == 0) return new ScanOutcome();
             Dictionary<string, ImageVariant> map = new Dictionary<string, ImageVariant>();
@@ -670,6 +670,7 @@ namespace PixCakeMemExport
             foreach (ImageVariant v in variants)
                 if (v.OriginalError < cleanBase.OriginalError) cleanBase = v;
             cleanBase.Addresses.Sort();
+            if (skipWatermarkRemoval) return AnalyzeHookClean(variants, cleanBase, width, height, original);
             string fallbackInfo = "";
             if (variants.Count == 1) return OriginalOnly(cleanBase, width, height);
 
@@ -888,6 +889,51 @@ namespace PixCakeMemExport
             outcome.Summary = chosen.Dewatermarked
                 ? "已提取编辑版本并去除水印（" + image.WatermarkSource + "，原图误差 " + image.OriginalErrorPercent.ToString("F2", CultureInfo.InvariantCulture) + "%）。"
                 : "已提取无预览水印的编辑缓存（原图误差 " + image.OriginalErrorPercent.ToString("F2", CultureInfo.InvariantCulture) + "%）。";
+            return outcome;
+        }
+
+        /// <summary>
+        /// With the runtime hook active, PixCake's preview buffers no longer contain
+        /// a watermark. Do not apply any in-process removal. Pick the newest complete
+        /// edited buffer by its allocation address; the original preview (near-zero
+        /// signature error) is excluded from the edited candidates.
+        /// </summary>
+        private static ScanOutcome AnalyzeHookClean(List<ImageVariant> variants, ImageVariant cleanBase, int width, int height, OriginalImage original)
+        {
+            bool cleanBaseIsOriginal = cleanBase.OriginalError * 100.0 / 255.0 < 0.5;
+            ImageVariant chosen = null;
+            foreach (ImageVariant variant in variants)
+            {
+                if (cleanBaseIsOriginal && variant == cleanBase) continue;
+                if (IsTorn(variant, width, height)) continue;
+                if (chosen == null || variant.MaxAddress > chosen.MaxAddress) chosen = variant;
+            }
+            if (chosen == null)
+            {
+                if (cleanBaseIsOriginal) return OriginalOnly(cleanBase, width, height);
+                ScanOutcome incomplete = new ScanOutcome();
+                incomplete.FoundOriginal = true;
+                incomplete.Summary = "已找到编辑候选，但完整帧校验未通过（疑似渲染中间帧）；继续检测中...";
+                return incomplete;
+            }
+            chosen.Addresses.Sort();
+            ScannedImage image = new ScannedImage();
+            image.Rgb = chosen.Rgb;
+            image.Width = width; image.Height = height;
+            image.Sha256 = PixelMath.Sha256Hex(chosen.Rgb);
+            image.Format = chosen.Format;
+            List<string> addresses = new List<string>();
+            foreach (ulong address in chosen.Addresses) addresses.Add("0x" + address.ToString("X", CultureInfo.InvariantCulture));
+            image.Addresses = addresses.ToArray();
+            image.OriginalErrorPercent = chosen.OriginalError * 100.0 / 255.0;
+            image.WatermarkRemoved = false;
+            image.WatermarkSource = "hook";
+            ScanOutcome outcome = new ScanOutcome();
+            outcome.Edited = true;
+            outcome.FoundOriginal = true;
+            outcome.Image = image;
+            outcome.Summary = "已提取 Hook 后的最新完整编辑缓存（PixCake 原生 Hook 生效，内存中无预览水印，原图误差 "
+                + image.OriginalErrorPercent.ToString("F2", CultureInfo.InvariantCulture) + "%）。";
             return outcome;
         }
 

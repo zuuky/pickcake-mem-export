@@ -5,7 +5,7 @@ $csc = Join-Path $env:WINDIR "Microsoft.NET\Framework64\v4.0.30319\csc.exe"
 $bin = Join-Path $tests "bin"
 New-Item -ItemType Directory -Path $bin -Force | Out-Null
 $out = Join-Path $bin "CoreTests.exe"
-$sources = @((Join-Path $root "src\PixelImage.cs"), (Join-Path $root "src\WatermarkCleaner.cs"), (Join-Path $root "src\UniversalWatermarkFallback.cs"), (Join-Path $root "src\MemoryReader.cs"), (Join-Path $root "src\ImageScanner.cs"), (Join-Path $tests "CoreTests.cs"))
+$sources = @((Join-Path $root "src\PixelImage.cs"), (Join-Path $root "src\WatermarkCleaner.cs"), (Join-Path $root "src\UniversalWatermarkFallback.cs"), (Join-Path $root "src\MemoryReader.cs"), (Join-Path $root "src\RuntimeWatermarkHook.cs"), (Join-Path $root "src\ImageScanner.cs"), (Join-Path $tests "CoreTests.cs"))
 $alpha = Join-Path $root "watermark_templates\generic_watermark_alpha_3000x4500.png"
 $gridAlpha = Join-Path $root "watermark_templates\generic_watermark_alpha_grid_3000x4500.png"
 $resource = "$alpha,PixCakeMemExport.watermark_alpha_3000x4500.png"

@@ -68,6 +68,22 @@ internal static class CoreTests
         PreviewSize s3 = sizeProbe.InferPreviewSize();
         Check(s3.Width == 1992 && s3.Height == 3000, "preview 3984x6000 -> 1992x3000");
 
+        // The native watermarks hook locator must work from bytes, not a fixed RVA,
+        // and must still find Blend after a previous helper changed 0x55 to 0xC3.
+        byte[] blendSignature = new byte[]
+        {
+            0x55, 0x41, 0x57, 0x41, 0x56, 0x41, 0x54, 0x56, 0x57, 0x53,
+            0x48, 0x81, 0xEC, 0x90, 0x01, 0x00, 0x00, 0x48, 0x8D, 0xAC,
+            0x24, 0x80, 0x00, 0x00, 0x00, 0x0F, 0x29, 0xBD
+        };
+        byte[] signatureProbe = new byte[80];
+        Array.Copy(blendSignature, 0, signatureProbe, 11, blendSignature.Length);
+        Check(RuntimeWatermarkHook.IsBlendSignature(signatureProbe, 11), "native Blend signature matches original entry");
+        signatureProbe[11] = 0xC3;
+        Check(RuntimeWatermarkHook.IsBlendSignature(signatureProbe, 11), "native Blend locator accepts an already-hooked entry");
+        signatureProbe[11] = 0x90;
+        Check(!RuntimeWatermarkHook.IsBlendSignature(signatureProbe, 11), "native Blend locator rejects an unexpected entry byte");
+
         int width = 2048, height = 256, pixels = width * height;
         byte[] A = new byte[pixels * 3];
         byte[] B = new byte[pixels * 3];
@@ -276,6 +292,7 @@ internal static class CoreTests
             && MemorySession.IsPixcakeProcessName("pickcake.exe")
             && !MemorySession.IsPixcakeProcessName("PixCakeMemExport.exe")
             && !MemorySession.IsPixcakeProcessName("PixCakeMemExport.Api.exe")
+            && !MemorySession.IsPixcakeProcessName("PixCakeRuntimeHook.exe")
             && !MemorySession.IsPixcakeProcessName("notepad.exe"),
             "process matcher excludes this exporter and unrelated processes");
 

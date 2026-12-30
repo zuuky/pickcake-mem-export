@@ -13,8 +13,8 @@ using System.Windows.Forms;
 [assembly: AssemblyTitle("PixCakeMemExport")]
 [assembly: AssemblyDescription("PixCake memory image extraction UI")]
 [assembly: AssemblyProduct("PixCakeMemExport")]
-[assembly: AssemblyVersion("3.2.5.0")]
-[assembly: AssemblyFileVersion("3.2.5.0")]
+[assembly: AssemblyVersion("3.2.6.0")]
+[assembly: AssemblyFileVersion("3.2.6.0")]
 
 namespace PixCakeMemExport
 {
@@ -32,6 +32,11 @@ namespace PixCakeMemExport
             if (!HasArgument(args, "--no-elevate") && !HasArgument(args, "--elevated-attempt")
                 && !IsAdministrator() && TryStartElevated(args))
                 return;
+            // The memory extractor normally runs with the signature-located
+            // native preview hook already active. The helper is independent and
+            // keeps watching when PixCake is restarted. --no-hook is only a
+            // diagnostics/legacy fallback switch.
+            if (!HasArgument(args, "--no-hook")) RuntimeWatermarkHook.EnsureWatcher();
             try
             {
                 Application.Run(new MainForm());
@@ -129,6 +134,8 @@ namespace PixCakeMemExport
         private string lastLoggedArtifactSha = "";
         private bool bannerOverride;
         private volatile bool standaloneBusy;
+        private DateTime lastHookRefreshUtc = DateTime.MinValue;
+        private string lastHookLogText = "";
 
         private TextBox txtOriginal;
         private NumericUpDown numThreshold;
@@ -148,6 +155,7 @@ namespace PixCakeMemExport
         private Label lblDetails;
         private Label lblMessage;
         private Label lblError;
+        private Label lblHookState;
 
         public MainForm()
         {
@@ -228,7 +236,7 @@ namespace PixCakeMemExport
             btnStop.Click += new EventHandler(StopClick);
             btnScan = MakeButton("内存扫描");
             btnScan.Click += new EventHandler(ScanOnceClick);
-            btnDewatermark = MakeButton("去水印");
+            btnDewatermark = MakeButton("备用去水印");
             btnDewatermark.Click += new EventHandler(DewatermarkClick);
             btnSave = MakeButton("保存 PNG...");
             btnSave.Click += new EventHandler(SaveClick);
@@ -325,12 +333,18 @@ namespace PixCakeMemExport
             TableLayoutPanel status = new TableLayoutPanel();
             status.Dock = DockStyle.Fill;
             status.ColumnCount = 1;
-            status.RowCount = 3;
+            status.RowCount = 4;
             status.Padding = new Padding(4, 2, 4, 2);
             status.BackColor = Color.White;
             status.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             status.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             status.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            status.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            lblHookState = new Label();
+            lblHookState.AutoSize = true;
+            lblHookState.AutoEllipsis = true;
+            lblHookState.Text = "Hook：正在检查自动守护状态...";
+            lblHookState.ForeColor = Color.DimGray;
             lblDetails = new Label();
             lblDetails.AutoSize = true;
             lblDetails.Text = "选择或拖入原图后，点击“内存扫描”执行一次并发扫描，或点击“开始监控”持续获取最新编辑图。";
@@ -344,9 +358,10 @@ namespace PixCakeMemExport
             lblError.AutoEllipsis = true;
             lblError.Text = "";
             lblError.ForeColor = Color.Firebrick;
-            status.Controls.Add(lblDetails, 0, 0);
-            status.Controls.Add(lblMessage, 0, 1);
-            status.Controls.Add(lblError, 0, 2);
+            status.Controls.Add(lblHookState, 0, 0);
+            status.Controls.Add(lblDetails, 0, 1);
+            status.Controls.Add(lblMessage, 0, 2);
+            status.Controls.Add(lblError, 0, 3);
 
             root.Controls.Add(fileRow, 0, 0);
             root.Controls.Add(actions, 0, 1);
@@ -778,8 +793,71 @@ namespace PixCakeMemExport
             UpdateControls();
         }
 
+        private void RefreshHookStatus()
+        {
+            if ((DateTime.UtcNow - lastHookRefreshUtc).TotalMilliseconds < 2000) return;
+            lastHookRefreshUtc = DateTime.UtcNow;
+            try
+            {
+                bool watcher = RuntimeWatermarkHook.IsWatcherRunning();
+                List<HookProcessStatus> statuses = RuntimeWatermarkHook.GetPixCakeStatuses();
+                string text;
+                Color color;
+                if (statuses.Count == 0)
+                {
+                    text = watcher
+                        ? "Hook：自动守护运行中，等待 PixCake 启动"
+                        : "Hook：自动守护未运行（启动 PixCakeRuntimeHook.exe 或本程序可启用）";
+                    color = watcher ? Color.DimGray : Color.DarkOrange;
+                }
+                else
+                {
+                    bool allHooked = true, anyError = false; string firstError = null; string versions = ""; int hooked = 0;
+                    foreach (HookProcessStatus status in statuses)
+                    {
+                        if (status.Hooked) hooked++;
+                        else allHooked = false;
+                        if (!string.IsNullOrEmpty(status.Error) && firstError == null) firstError = status.Error;
+                        if (!string.IsNullOrEmpty(status.Error) || status.State == "unsupported") anyError = true;
+                        if (!string.IsNullOrEmpty(status.Version) && versions.IndexOf(status.Version, StringComparison.Ordinal) < 0)
+                            versions += (versions.Length == 0 ? "" : "、") + status.Version;
+                    }
+                    if (allHooked)
+                    {
+                        text = "Hook：已生效（PID " + statuses[0].Pid + (statuses.Count > 1 ? " 等 " + statuses.Count + " 个进程" : "")
+                            + (versions.Length == 0 ? "" : " · PixCake " + versions) + "）｜自动守护" + (watcher ? "运行中" : "未运行");
+                        color = watcher ? Color.ForestGreen : Color.DarkOrange;
+                    }
+                    else if (anyError)
+                    {
+                        text = "Hook：未生效（已生效 " + hooked + "/" + statuses.Count + " 个进程）" + (firstError == null ? "" : "｜" + firstError);
+                        if (text.Length > 170) text = text.Substring(0, 170) + "…";
+                        color = Color.Firebrick;
+                    }
+                    else
+                    {
+                        text = "Hook：自动守护正在应用（已生效 " + hooked + "/" + statuses.Count + " 个进程）";
+                        color = watcher ? Color.DarkOrange : Color.Firebrick;
+                    }
+                }
+                lblHookState.Text = text;
+                lblHookState.ForeColor = color;
+                if (text != lastHookLogText)
+                {
+                    lastHookLogText = text;
+                    AppendLog("Hook 状态：" + text);
+                }
+            }
+            catch (Exception error)
+            {
+                lblHookState.ForeColor = Color.Firebrick;
+                lblHookState.Text = "Hook：状态查询失败｜" + error.Message;
+            }
+        }
+
         private void PollTimerTick(object sender, EventArgs e)
         {
+            RefreshHookStatus();
             if (session == null) return;
             try
             {
@@ -874,7 +952,9 @@ namespace PixCakeMemExport
                     lastArtifact = artifact; lastShownSha = artifact.Sha256;
                     resultPreviewBox.Invalidate();
                 }
-                string watermarkState = artifact.WatermarkRemoved ? "已去除" : (artifact.WatermarkSource == "none" ? "无" : "未确认");
+                string watermarkState = artifact.WatermarkSource == "hook"
+                    ? "无（Hook 已生效）"
+                    : (artifact.WatermarkRemoved ? "已去除" : (artifact.WatermarkSource == "none" ? "无" : "未确认"));
                 lblDetails.Text = string.Format("预览 {0}×{1} | 水印：{2} | 方式：{3} | 原图误差：{4:F2}% | SHA-256：{5}...",
                     artifact.Width, artifact.Height, watermarkState, SourceText(artifact.WatermarkSource),
                     artifact.OriginalErrorPercent, artifact.Sha256.Substring(0, Math.Min(16, artifact.Sha256.Length)));
@@ -921,6 +1001,7 @@ namespace PixCakeMemExport
             if (source == "cache") return "已缓存 D 参照";
             if (source == "template") return "任意尺寸通用模板";
             if (source == "blind") return "原图盲去水印";
+            if (source == "hook") return "PixCake 原生预览 Hook";
             return "内存本身干净";
         }
 
@@ -1100,8 +1181,8 @@ namespace PixCakeMemExport
             PictureBox box = sender as PictureBox;
             if (box == null || box.Image != null) return;
             string text = box == originalPreviewBox
-                ? "选择或拖入原图后，这里显示原图预览\n\n加载后可点击“内存扫描”“去水印”或“开始监控”"
-                : "等待内存中的最新编辑图，或原图去水印结果...\n\n点击“去水印”可直接处理原图";
+                ? "选择或拖入原图后，这里显示原图预览\n\n加载后可点击“内存扫描”“备用去水印”或“开始监控”"
+                : "等待内存中的最新编辑图，或备用去水印结果...\n\nHook 不可用时可用“备用去水印”处理原图";
             TextRenderer.DrawText(e.Graphics, text, box.Font, box.ClientRectangle,
                 Color.Gainsboro, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.WordBreak);
         }
