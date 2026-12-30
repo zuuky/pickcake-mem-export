@@ -269,6 +269,48 @@ internal static class RegressionTests
         Check(formatSelected.Candidates != null && formatSelected.Candidates.Count == 2,
             "alternative pixel-format frames remain selectable without changing the default");
 
+        // Multiple buffers can contain near-identical copies of the same rendered effect.
+        // They should collapse, while a real localized edit above the delta threshold stays.
+        byte[] duplicateBase = MakePhoto(width, height, 9);
+        byte[] nearCopy = (byte[])duplicateBase.Clone();
+        for (int y = 0; y < height; y++)
+        {
+            for (int x = 0; x < width; x++)
+            {
+                if ((x + y) % 10 != 0) continue;
+                int p = (y * width + x) * 3;
+                nearCopy[p] = Clamp(nearCopy[p] + 5);
+                nearCopy[p + 1] = Clamp(nearCopy[p + 1] + 5);
+                nearCopy[p + 2] = Clamp(nearCopy[p + 2] + 5);
+            }
+        }
+        List<CandidateHit> nearHits = new List<CandidateHit>();
+        nearHits.Add(Hit(originalRgb, 0x100000, 0.0));
+        nearHits.Add(Hit(duplicateBase, 0x400000, 4.0));
+        nearHits.Add(Hit(nearCopy, 0x500000, 4.1));
+        ScanOutcome nearSelected = ImageScanner.Analyze(nearHits, width, height);
+        Check(nearSelected.Candidates != null && nearSelected.Candidates.Count == 1,
+            "near-identical rendering copies collapse into one candidate");
+
+        byte[] localizedEdit = (byte[])duplicateBase.Clone();
+        for (int y = 10; y < 15; y++)
+        {
+            for (int x = 10; x < 15; x++)
+            {
+                int p = (y * width + x) * 3;
+                localizedEdit[p] = Clamp(localizedEdit[p] + 30);
+                localizedEdit[p + 1] = Clamp(localizedEdit[p + 1] + 30);
+                localizedEdit[p + 2] = Clamp(localizedEdit[p + 2] + 30);
+            }
+        }
+        List<CandidateHit> localizedHits = new List<CandidateHit>();
+        localizedHits.Add(Hit(originalRgb, 0x100000, 0.0));
+        localizedHits.Add(Hit(duplicateBase, 0x400000, 4.0));
+        localizedHits.Add(Hit(localizedEdit, 0x500000, 4.1));
+        ScanOutcome localizedSelected = ImageScanner.Analyze(localizedHits, width, height);
+        Check(localizedSelected.Candidates != null && localizedSelected.Candidates.Count == 2,
+            "a localized edit above the duplicate threshold is preserved as a separate candidate");
+
         List<CandidateHit> originalOnly = new List<CandidateHit>();
         originalOnly.Add(Hit(originalRgb, 0x100000, 0.0));
         ScanOutcome only = ImageScanner.Analyze(originalOnly, width, height);

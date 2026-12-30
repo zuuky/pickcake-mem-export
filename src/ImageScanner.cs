@@ -741,7 +741,7 @@ namespace PixCakeMemExport
             outcome.Image = image;
             outcome.Candidates = candidates;
             outcome.Summary = "已提取 " + candidates.Count.ToString(CultureInfo.InvariantCulture)
-                + " 个完整候选，默认选中第 1 个（原图误差 "
+                + " 个不同完整候选（已合并近似重复帧），默认选中第 1 个（原图误差 "
                 + image.OriginalErrorPercent.ToString("F2", CultureInfo.InvariantCulture) + "%）。";
             return outcome;
         }
@@ -772,13 +772,47 @@ namespace PixCakeMemExport
             ordered.AddRange(alternatives);
             List<ScannedImage> result = new List<ScannedImage>();
             HashSet<string> hashes = new HashSet<string>(StringComparer.Ordinal);
+            List<ImageVariant> keptVariants = new List<ImageVariant>();
             foreach (ImageVariant variant in ordered)
             {
                 if (!hashes.Add(variant.Hash)) continue;
+                bool nearDuplicate = false;
+                foreach (ImageVariant kept in keptVariants)
+                {
+                    if (IsNearDuplicate(kept, variant, width, height)) { nearDuplicate = true; break; }
+                }
+                if (nearDuplicate) continue;
+                keptVariants.Add(variant);
                 result.Add(ToScannedImage(variant, width, height));
                 if (result.Count >= MaxCandidateImages) break;
             }
             return result;
+        }
+
+        // Multiple buffers often hold successive copies of the same rendered effect.
+        // Collapse only frames that are essentially identical in pixel values: at most
+        // 8/255 at any single channel and a very small whole-image mean. Any local change
+        // larger than 8/255 is preserved, so a real retouch difference is never hidden.
+        private static bool IsNearDuplicate(ImageVariant a, ImageVariant b, int width, int height)
+        {
+            if (a == null || b == null || ReferenceEquals(a, b)) return false;
+            if (a.Rgb == null || b.Rgb == null || a.Rgb.Length != b.Rgb.Length) return false;
+            long pixels = (long)width * height;
+            if (pixels <= 0 || a.Rgb.Length != pixels * 3) return false;
+            const int maxPerChannel = 8;
+            const double maxMeanMaxChannel = 1.5;
+            long totalMax = 0;
+            int offset = 0;
+            for (long i = 0; i < pixels; i++, offset += 3)
+            {
+                int dr = Math.Abs((int)a.Rgb[offset] - b.Rgb[offset]);
+                int dg = Math.Abs((int)a.Rgb[offset + 1] - b.Rgb[offset + 1]);
+                int db = Math.Abs((int)a.Rgb[offset + 2] - b.Rgb[offset + 2]);
+                int max = Math.Max(dr, Math.Max(dg, db));
+                if (max > maxPerChannel) return false;
+                totalMax += max;
+            }
+            return (double)totalMax / pixels <= maxMeanMaxChannel;
         }
 
         private static ScannedImage ToScannedImage(ImageVariant variant, int width, int height)
