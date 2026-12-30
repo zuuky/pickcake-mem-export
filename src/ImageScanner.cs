@@ -645,9 +645,10 @@ namespace PixCakeMemExport
 
         /// <summary>
         /// Groups identical buffers, rejects the untouched original and unfinished
-        /// in-progress frames, then returns the complete edited buffer with the highest
-        /// allocation address (the most recently allocated preview). No pixels are
-        /// modified after reading; preview-clean output relies solely on the manual hook.
+        /// in-progress frames, prefers the pixel format that best matches the edit, then
+        /// returns the newest complete frame by allocation address. When that newest frame
+        /// is a sparse-overlay watermark copy, its cleaner twin from the same edit state is
+        /// returned instead. No pixels are modified after reading.
         /// </summary>
         internal static ScanOutcome Analyze(List<CandidateHit> hits, int width, int height)
         {
@@ -673,12 +674,53 @@ namespace PixCakeMemExport
                 if (v.OriginalError < cleanBase.OriginalError) cleanBase = v;
             cleanBase.Addresses.Sort();
             bool cleanBaseIsOriginal = cleanBase.OriginalError * 100.0 / 255.0 < 0.5;
-            ImageVariant chosen = null;
+            List<ImageVariant> valid = new List<ImageVariant>();
             foreach (ImageVariant variant in variants)
             {
                 if (cleanBaseIsOriginal && variant == cleanBase) continue;
                 if (IsTorn(variant, width, height)) continue;
-                if (chosen == null || variant.MaxAddress > chosen.MaxAddress) chosen = variant;
+                valid.Add(variant);
+            }
+            ImageVariant chosen = null;
+            if (valid.Count > 0)
+            {
+                // The app can expose the same frame in multiple pixel formats. Pick the
+                // format whose best variant is closest to the original; a higher-address
+                // RGBA/RGBX buffer can be a stale compositor atlas.
+                string preferredFormat = null;
+                double bestFormatError = double.MaxValue;
+                ulong bestFormatAddress = 0;
+                foreach (ImageVariant variant in valid)
+                {
+                    bool better = variant.OriginalError < bestFormatError - 1e-12
+                        || (Math.Abs(variant.OriginalError - bestFormatError) <= 1e-12 && variant.MaxAddress > bestFormatAddress);
+                    if (!better) continue;
+                    bestFormatError = variant.OriginalError;
+                    bestFormatAddress = variant.MaxAddress;
+                    preferredFormat = variant.Format;
+                }
+                // The newest buffer in that format is the frame PixCake just rendered for
+                // display. If it carries a sparse watermark overlay, the app also keeps the
+                // clean frame it was made from; prefer that cleaner twin. Only the newest
+                // frame's twin is considered so a real, subtle newer edit is never mistaken
+                // for (and replaced by) an older clean state.
+                ImageVariant preview = null;
+                foreach (ImageVariant variant in valid)
+                {
+                    if (!string.Equals(variant.Format, preferredFormat, StringComparison.Ordinal)) continue;
+                    if (preview == null || variant.MaxAddress > preview.MaxAddress) preview = variant;
+                }
+                if (preview != null)
+                {
+                    chosen = preview;
+                    foreach (ImageVariant variant in valid)
+                    {
+                        if (!string.Equals(variant.Format, preferredFormat, StringComparison.Ordinal)) continue;
+                        if (ReferenceEquals(variant, preview)) continue;
+                        if (!AreWatermarkTwins(preview, variant, width, height)) continue;
+                        if (variant.OriginalError < chosen.OriginalError - 1e-9) chosen = variant;
+                    }
+                }
             }
             if (chosen == null)
             {
@@ -705,6 +747,49 @@ namespace PixCakeMemExport
             outcome.Summary = "已提取最新完整编辑缓存（原图误差 "
                 + image.OriginalErrorPercent.ToString("F2", CultureInfo.InvariantCulture) + "%）。";
             return outcome;
+        }
+
+        private static bool AreWatermarkTwins(ImageVariant a, ImageVariant b, int width, int height)
+        {
+            if (a == null || b == null || ReferenceEquals(a, b)) return false;
+            if (!string.Equals(a.Format, b.Format, StringComparison.Ordinal)) return false;
+            if (a.Rgb == null || b.Rgb == null || a.Rgb.Length != b.Rgb.Length) return false;
+            int bytesPerRow = checked(width * 3);
+            if (a.Rgb.Length != checked(bytesPerRow * height)) return false;
+            if (Math.Abs(a.OriginalError - b.OriginalError) > 8.0) return false;
+            long changed = 0, brighter = 0, darker = 0, totalAbs = 0;
+            int[] quadrants = new int[4];
+            int halfWidth = width / 2, halfHeight = height / 2;
+            for (int y = 0; y < height; y++)
+            {
+                int row = y * bytesPerRow;
+                int quadrantRow = y >= halfHeight ? 2 : 0;
+                for (int x = 0; x < width; x++)
+                {
+                    int p = row + x * 3;
+                    int dr = (int)b.Rgb[p] - a.Rgb[p];
+                    int dg = (int)b.Rgb[p + 1] - a.Rgb[p + 1];
+                    int db = (int)b.Rgb[p + 2] - a.Rgb[p + 2];
+                    int ar = Math.Abs(dr), ag = Math.Abs(dg), ab = Math.Abs(db);
+                    totalAbs += ar + ag + ab;
+                    if (Math.Max(ar, Math.Max(ag, ab)) < 8) continue;
+                    changed++;
+                    quadrants[quadrantRow + (x >= halfWidth ? 1 : 0)]++;
+                    int luminanceDelta = dr + dg + db;
+                    if (luminanceDelta > 0) brighter++;
+                    else if (luminanceDelta < 0) darker++;
+                }
+            }
+            double totalPixels = (double)width * height;
+            double changedFraction = changed / totalPixels;
+            if (changedFraction < 0.005 || changedFraction > 0.12) return false;
+            if (totalAbs / (totalPixels * 3.0) > 2.0) return false;
+            long minimumPerQuadrant = (long)(totalPixels / 4.0 * 0.001);
+            for (int i = 0; i < 4; i++) if (quadrants[i] < minimumPerQuadrant) return false;
+            long signed = brighter + darker;
+            if (signed == 0) return false;
+            if (Math.Max(brighter, darker) / (double)signed < 0.85) return false;
+            return true;
         }
 
         private static ScanOutcome OriginalOnly(ImageVariant cleanBase, int width, int height)

@@ -13,8 +13,8 @@ using System.Windows.Forms;
 [assembly: AssemblyTitle("PixCakeMemExport")]
 [assembly: AssemblyDescription("PixCake memory image extraction UI")]
 [assembly: AssemblyProduct("PixCakeMemExport")]
-[assembly: AssemblyVersion("3.2.10.0")]
-[assembly: AssemblyFileVersion("3.2.10.0")]
+[assembly: AssemblyVersion("3.2.11.0")]
+[assembly: AssemblyFileVersion("3.2.11.0")]
 
 namespace PixCakeMemExport
 {
@@ -682,7 +682,7 @@ namespace PixCakeMemExport
                 }
                 else
                 {
-                    int supported = 0, hooked = 0, unsupported = 0;
+                    int supported = 0, totalTargets = 0, hookedTargets = 0, unsupported = 0;
                     string firstError = null; string versions = ""; int firstPid = 0;
                     foreach (HookProcessStatus status in statuses)
                     {
@@ -694,7 +694,8 @@ namespace PixCakeMemExport
                         }
                         supported++;
                         if (firstPid == 0) firstPid = status.Pid;
-                        if (status.Hooked) hooked++;
+                        totalTargets += status.TargetCount;
+                        hookedTargets += status.HookedTargetCount;
                         if (!string.IsNullOrEmpty(status.Error) && firstError == null) firstError = status.Error;
                         if (!string.IsNullOrEmpty(status.Version) && versions.IndexOf(status.Version, StringComparison.Ordinal) < 0)
                             versions += (versions.Length == 0 ? "" : "、") + status.Version;
@@ -704,14 +705,14 @@ namespace PixCakeMemExport
                         text = "HOOK 状态：不支持当前 PixCake" + (firstError == null ? "" : "｜" + firstError);
                         color = Color.Firebrick;
                     }
-                    else if (hooked == supported)
+                    else if (totalTargets > 0 && hookedTargets == totalTargets)
                     {
-                        text = "HOOK 状态：已注入（PID " + firstPid + (supported > 1 ? " 等 " + supported + " 个进程" : "")
+                        text = "HOOK 状态：已注入（" + hookedTargets + "/" + totalTargets + " 个水印入口，PID " + firstPid + (supported > 1 ? " 等 " + supported + " 个进程" : "")
                             + (versions.Length == 0 ? "" : " · PixCake " + versions) + "）";
                         if (unsupported > 0) text += "｜另有 " + unsupported + " 个进程不支持";
                         color = Color.ForestGreen;
                     }
-                    else if (hooked == 0)
+                    else if (hookedTargets == 0)
                     {
                         text = "HOOK 状态：未注入（PixCake " + versions + "，原始入口）";
                         if (unsupported > 0) text += "｜另有 " + unsupported + " 个进程不支持";
@@ -719,7 +720,9 @@ namespace PixCakeMemExport
                     }
                     else
                     {
-                        text = "HOOK 状态：部分注入（" + hooked + "/" + supported + " 个进程）";
+                        text = "HOOK 状态：部分注入（" + hookedTargets + "/" + totalTargets + " 个水印入口";
+                        if (supported > 1) text += "，PID " + firstPid + " 等 " + supported + " 个进程";
+                        text += "）";
                         color = Color.DarkOrange;
                     }
                     if (text.Length > 190) text = text.Substring(0, 190) + "…";
@@ -778,6 +781,7 @@ namespace PixCakeMemExport
                 }
                 List<HookProcessStatus> targets = new List<HookProcessStatus>();
                 string unsupportedError = null;
+                int totalEntries = 0;
                 foreach (HookProcessStatus status in statuses)
                 {
                     if (status.State == "unsupported")
@@ -786,6 +790,7 @@ namespace PixCakeMemExport
                         continue;
                     }
                     targets.Add(status);
+                    totalEntries += status.TargetCount;
                 }
                 if (targets.Count == 0)
                 {
@@ -816,7 +821,8 @@ namespace PixCakeMemExport
                 {
                     lblError.Text = "";
                     lblMessage.Text = (inject ? "HOOK 已注入：" : "HOOK 已卸载：") + succeeded + " 个 PixCake 进程"
-                        + (inject ? "。现在可以点击“内存扫描”或“开始监控”。" : "已恢复原始入口。");
+                        + (inject ? "，已启用 " : "，已恢复 ") + totalEntries + " 个水印入口"
+                        + (inject ? "。现在可以点击“内存扫描”或“开始监控”。" : "。");
                     AppendLog(lblMessage.Text);
                     hookFeedback.TrackActionFeedback(lblMessage.Text, lblError.Text);
                 }
@@ -858,6 +864,7 @@ namespace PixCakeMemExport
                 }
                 List<HookProcessStatus> targets = new List<HookProcessStatus>();
                 string unsupportedError = null;
+                int totalEntries = 0;
                 foreach (HookProcessStatus status in statuses)
                 {
                     if (status.State == "unsupported")
@@ -866,6 +873,7 @@ namespace PixCakeMemExport
                         continue;
                     }
                     targets.Add(status);
+                    totalEntries += status.TargetCount;
                 }
                 if (targets.Count == 0)
                 {
@@ -888,7 +896,7 @@ namespace PixCakeMemExport
                 if (failed == 0)
                 {
                     lblError.Text = "";
-                    lblMessage.Text = "已自动注入 HOOK：" + succeeded + " 个正在运行的 PixCake 进程。关闭本程序时会自动卸载。";
+                    lblMessage.Text = "已自动注入 HOOK：" + succeeded + " 个正在运行的 PixCake 进程（" + totalEntries + " 个水印入口）。关闭本程序时会自动卸载。";
                     AppendLog(lblMessage.Text);
                     hookFeedback.TrackActionFeedback(lblMessage.Text, lblError.Text);
                 }
@@ -1242,7 +1250,7 @@ namespace PixCakeMemExport
             {
                 List<HookProcessStatus> hooked = new List<HookProcessStatus>();
                 foreach (HookProcessStatus status in RuntimeWatermarkHook.GetPixCakeStatuses())
-                    if (status.Hooked) hooked.Add(status);
+                    if (status.AnyHooked) hooked.Add(status);
                 if (hooked.Count == 0) return true;
                 string firstFailure = null;
                 foreach (HookProcessStatus status in hooked)
@@ -1260,7 +1268,7 @@ namespace PixCakeMemExport
                 }
                 List<HookProcessStatus> remaining = new List<HookProcessStatus>();
                 foreach (HookProcessStatus status in RuntimeWatermarkHook.GetPixCakeStatuses())
-                    if (status.Hooked) remaining.Add(status);
+                    if (status.AnyHooked) remaining.Add(status);
                 if (remaining.Count == 0) return true;
                 StringBuilder pids = new StringBuilder();
                 foreach (HookProcessStatus status in remaining)

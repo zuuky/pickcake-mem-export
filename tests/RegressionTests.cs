@@ -66,6 +66,37 @@ internal static class RegressionTests
         probe[9] = 0xC3; probe[10] = 0;
         Check(!RuntimeWatermarkHook.IsBlendSignature(probe, 9), "Blend signature rejects a mismatched body");
 
+        // The second preview watermark entry has a longer, unique signature.
+        byte[] customizeSignature = new byte[]
+        {
+            0x55, 0x41, 0x57, 0x41, 0x56, 0x41, 0x54, 0x56, 0x57, 0x53,
+            0x48, 0x81, 0xEC, 0x60, 0x01, 0x00, 0x00, 0x48, 0x8D, 0xAC,
+            0x24, 0x80, 0x00, 0x00, 0x00, 0x0F, 0x29, 0xB5, 0xD0, 0x00,
+            0x00, 0x00, 0x48, 0xC7, 0x85, 0xC8, 0x00, 0x00, 0x00, 0xFE,
+            0xFF, 0xFF, 0xFF, 0x4C, 0x89, 0x8D
+        };
+        Array.Clear(probe, 0, probe.Length);
+        Array.Copy(customizeSignature, 0, probe, 11, customizeSignature.Length);
+        Check(RuntimeWatermarkHook.IsCustomizeBlendSignature(probe, 11),
+            "customize-watermark signature accepts the original 0x55 entry");
+        probe[11] = 0xC3;
+        Check(RuntimeWatermarkHook.IsCustomizeBlendSignature(probe, 11),
+            "customize-watermark signature accepts the injected 0xC3 entry");
+        probe[11] = 0x90;
+        Check(!RuntimeWatermarkHook.IsCustomizeBlendSignature(probe, 11),
+            "customize-watermark signature rejects an unexpected entry byte");
+        probe[11] = 0xC3; probe[12] = 0;
+        Check(!RuntimeWatermarkHook.IsCustomizeBlendSignature(probe, 11),
+            "customize-watermark signature rejects a mismatched body");
+        Check(RuntimeWatermarkHook.TargetCount == 2, "both watermark entries are registered for one process");
+
+        HookProcessStatus partialHook = new HookProcessStatus();
+        partialHook.State = "partial";
+        partialHook.Targets.Add(new HookTargetStatus { State = "hooked" });
+        partialHook.Targets.Add(new HookTargetStatus { State = "original" });
+        Check(!partialHook.Hooked && partialHook.AnyHooked && partialHook.HookedTargetCount == 1
+            && partialHook.TargetCount == 2, "a partially hooked process still requires automatic cleanup");
+
         // Only the main PixCake executables should be accepted; helper processes must not be.
         Check(MemorySession.IsPixcakeProcessName("pixcake.exe") && MemorySession.IsPixcakeProcessName("pickcake.exe"),
             "main PixCake executable names are accepted");
@@ -99,7 +130,7 @@ internal static class RegressionTests
         Check(!ImageScanner.IsTornFrame(photo, width, height), "finished textured preview passes frame integrity");
         Check(ImageScanner.IsTornFrame(new byte[width * height * 3], width, height), "all-zero unfinished frame is rejected");
 
-        // Selection: newest complete frame by buffer address, not by the largest signature error.
+        // Selection: newest complete frame by buffer address, not simply by the lowest error.
         byte[] originalRgb = MakePhoto(width, height, 1);
         byte[] olderEdit = MakePhoto(width, height, 2);
         byte[] newerEdit = MakePhoto(width, height, 3);
@@ -107,12 +138,87 @@ internal static class RegressionTests
             "synthetic edit frames pass frame integrity");
         List<CandidateHit> hits = new List<CandidateHit>();
         hits.Add(Hit(originalRgb, 0x100000, 0.0));
-        hits.Add(Hit(olderEdit, 0x200000, 12.0));
+        hits.Add(Hit(olderEdit, 0x200000, 3.0));
         hits.Add(Hit(newerEdit, 0x300000, 5.0));
         ScanOutcome selected = ImageScanner.Analyze(hits, width, height);
         Check(selected.Edited && selected.Image != null, "scanner returns a complete edit candidate");
         Check(selected.Image != null && selected.Image.Addresses.Length > 0 && selected.Image.Addresses[0] == "0x300000",
-            "scanner chooses the highest buffer address rather than the highest error");
+            "scanner keeps the newest state instead of blindly choosing the lowest error");
+
+        // A sparse brightening overlay is a watermark copy of a clean frame, not a newer edit.
+        byte[] cleanEdit = MakePhoto(width, height, 4);
+        byte[] watermarkedEdit = (byte[])cleanEdit.Clone();
+        for (int y = 0; y < height; y++)
+        {
+            for (int x = 0; x < width; x++)
+            {
+                if ((x + y) % 16 != 0) continue;
+                int p = (y * width + x) * 3;
+                watermarkedEdit[p] = Clamp(watermarkedEdit[p] + 20);
+                watermarkedEdit[p + 1] = Clamp(watermarkedEdit[p + 1] + 20);
+                watermarkedEdit[p + 2] = Clamp(watermarkedEdit[p + 2] + 20);
+            }
+        }
+        Check(!ImageScanner.IsTornFrame(cleanEdit, width, height) && !ImageScanner.IsTornFrame(watermarkedEdit, width, height),
+            "clean and watermarked edit twins pass frame integrity");
+        List<CandidateHit> twinHits = new List<CandidateHit>();
+        twinHits.Add(Hit(originalRgb, 0x100000, 0.0));
+        twinHits.Add(Hit(watermarkedEdit, 0x500000, 5.0));
+        twinHits.Add(Hit(cleanEdit, 0x400000, 4.0));
+        ScanOutcome twinSelected = ImageScanner.Analyze(twinHits, width, height);
+        Check(twinSelected.Image != null && twinSelected.Image.Addresses[0] == "0x400000"
+            && twinSelected.Image.Sha256 == PixelMath.Sha256Hex(cleanEdit),
+            "scanner prefers the clean twin over a higher-address watermark copy");
+
+        // A real newer edit can also look like a sparse overlay relative to an older
+        // clean state. Only the newest preview may substitute its clean twin; a subtle
+        // newer edit must survive even though its original error is higher.
+        byte[] cleanStateA = MakePhoto(width, height, 7);
+        byte[] cleanStateB = (byte[])cleanStateA.Clone();
+        for (int y = 0; y < height; y++)
+        {
+            for (int x = 0; x < width; x++)
+            {
+                if ((x + y) % 16 != 8) continue;
+                int p = (y * width + x) * 3;
+                cleanStateB[p] = Clamp(cleanStateB[p] + 20);
+                cleanStateB[p + 1] = Clamp(cleanStateB[p + 1] + 20);
+                cleanStateB[p + 2] = Clamp(cleanStateB[p + 2] + 20);
+            }
+        }
+        byte[] stateBPreview = (byte[])cleanStateB.Clone();
+        for (int y = 0; y < height; y++)
+        {
+            for (int x = 0; x < width; x++)
+            {
+                if ((x + y) % 16 != 0) continue;
+                int p = (y * width + x) * 3;
+                stateBPreview[p] = Clamp(stateBPreview[p] + 20);
+                stateBPreview[p + 1] = Clamp(stateBPreview[p + 1] + 20);
+                stateBPreview[p + 2] = Clamp(stateBPreview[p + 2] + 20);
+            }
+        }
+        List<CandidateHit> stateHits = new List<CandidateHit>();
+        stateHits.Add(Hit(originalRgb, 0x100000, 0.0));
+        stateHits.Add(Hit(cleanStateA, 0x400000, 4.0));
+        stateHits.Add(Hit(cleanStateB, 0x500000, 5.0));
+        stateHits.Add(Hit(stateBPreview, 0x600000, 5.5));
+        ScanOutcome stateSelected = ImageScanner.Analyze(stateHits, width, height);
+        Check(stateSelected.Image != null && stateSelected.Image.Sha256 == PixelMath.Sha256Hex(cleanStateB),
+            "scanner keeps the clean frame of the newest edit state");
+
+        // A higher-address RGBA buffer with a worse match is a compositor intermediate, not the result.
+        byte[] rgbaAtlas = MakePhoto(width, height, 6);
+        CandidateHit rgbaHit = Hit(rgbaAtlas, 0x600000, 8.0);
+        rgbaHit.Format = "RGBA32";
+        List<CandidateHit> formatHits = new List<CandidateHit>();
+        formatHits.Add(Hit(originalRgb, 0x100000, 0.0));
+        formatHits.Add(Hit(cleanEdit, 0x400000, 4.0));
+        formatHits.Add(rgbaHit);
+        ScanOutcome formatSelected = ImageScanner.Analyze(formatHits, width, height);
+        Check(formatSelected.Image != null && formatSelected.Image.Format == "RGB24"
+            && formatSelected.Image.Addresses[0] == "0x400000",
+            "scanner avoids a higher-address intermediate pixel format");
 
         List<CandidateHit> originalOnly = new List<CandidateHit>();
         originalOnly.Add(Hit(originalRgb, 0x100000, 0.0));
