@@ -16,8 +16,8 @@ using Timer = System.Windows.Forms.Timer;
 [assembly: AssemblyTitle("PixCakeMemExport")]
 [assembly: AssemblyDescription("PixCake memory image extraction UI")]
 [assembly: AssemblyProduct("PixCakeMemExport")]
-[assembly: AssemblyVersion("3.2.17.0")]
-[assembly: AssemblyFileVersion("3.2.17.0")]
+[assembly: AssemblyVersion("3.2.18.0")]
+[assembly: AssemblyFileVersion("3.2.18.0")]
 
 namespace PixCakeMemExport
 {

@@ -305,6 +305,14 @@ namespace PixCakeMemExport
 
         internal static bool TryFindPhotoRectangle(byte[] rgb, int w, int h, double expectedAspect, out Rectangle photo)
         {
+            if (TryFindPhotoByGradient(rgb, w, h, expectedAspect, out photo)) return true;
+            // High-detail photos can merge their gradient component with window UI.
+            // A brightness rectangle on the dark canvas is a robust second opinion.
+            return TryFindPhotoByBrightness(rgb, w, h, expectedAspect, out photo);
+        }
+
+        internal static bool TryFindPhotoByGradient(byte[] rgb, int w, int h, double expectedAspect, out Rectangle photo)
+        {
             photo = Rectangle.Empty;
             if (rgb == null || rgb.Length < w * h * 3) return false;
             if (w < 200 || h < 200) return false;
@@ -449,10 +457,85 @@ namespace PixCakeMemExport
             {
                 double aspect = (double)width / height;
                 if (aspect < expectedAspect * 0.94 || aspect > expectedAspect * 1.06) return false;
+                int aspectHeight = (int)Math.Round(width / expectedAspect);
+                if (aspectHeight >= 80 && top2 + aspectHeight <= h)
+                {
+                    // A photo is displayed with its true aspect. Deriving the height
+                    // from the width trims soft shadow/border rows picked up by the
+                    // brightness threshold and keeps the comparison pixel-aligned.
+                    height = aspectHeight;
+                }
             }
             if ((double)width * height < (double)w * h * 0.005) return false;
             photo = new Rectangle(left, top2, width, height);
             return true;
+        }
+
+        internal static bool TryFindPhotoByBrightness(byte[] rgb, int w, int h, double expectedAspect, out Rectangle photo)
+        {
+            photo = Rectangle.Empty;
+            if (rgb == null || rgb.Length < w * h * 3) return false;
+            if (w < 200 || h < 200 || expectedAspect <= 0.05) return false;
+            float[] lum = new float[w * h];
+            int[] histogram = new int[256];
+            for (int i = 0, o = 0; i < lum.Length; i++, o += 3)
+            {
+                float value = rgb[o] * 0.299f + rgb[o + 1] * 0.587f + rgb[o + 2] * 0.114f;
+                lum[i] = value;
+                histogram[(int)value]++;
+            }
+            int background = 0;
+            for (int i = 1; i < 256; i++) if (histogram[i] > histogram[background]) background = i;
+            int yTop = h * 12 / 100, yBottom = h * 86 / 100;
+            int xMin = w * 2 / 100, xMax = w * 72 / 100;
+            if (yBottom <= yTop || xMax <= xMin) return false;
+            float columnThreshold = background + 10f;
+            int gapLimit = Math.Max(3, w * 4 / 1000);
+            int bestStart = -1, bestEnd = -1;
+            int x = xMin;
+            while (x < xMax)
+            {
+                if (ColumnMean(lum, w, x, yTop, yBottom) <= columnThreshold) { x++; continue; }
+                int start = x, last = x, gap = 0;
+                x++;
+                while (x < xMax)
+                {
+                    if (ColumnMean(lum, w, x, yTop, yBottom) > columnThreshold) { last = x; gap = 0; }
+                    else { gap++; if (gap > gapLimit) break; }
+                    x++;
+                }
+                if (last - start > bestEnd - bestStart) { bestStart = start; bestEnd = last; }
+            }
+            if (bestStart < 0) return false;
+            int width = bestEnd - bestStart + 1;
+            if (width < w * 8 / 100) return false;
+            // Find the top edge by walking up from the middle of the photo until the
+            // canvas background appears; UI above the canvas stays separated by it.
+            int midRow = (yTop + yBottom) / 2;
+            float rowThreshold = background + 6f;
+            int top = midRow;
+            while (top > 0 && RowMean(lum, w, bestStart, bestEnd, top - 1) > rowThreshold) top--;
+            if (top < h * 3 / 100) top = h * 3 / 100;
+            int height = (int)Math.Round(width / expectedAspect);
+            if (height < h * 8 / 100 || top + height > h) return false;
+            if (RowMean(lum, w, bestStart, bestEnd, top + height / 2) <= rowThreshold) return false;
+            photo = new Rectangle(bestStart, top, width, height);
+            return true;
+        }
+
+        private static float ColumnMean(float[] lum, int width, int x, int y0, int y1)
+        {
+            float sum = 0;
+            for (int y = y0; y < y1; y++) sum += lum[y * width + x];
+            return sum / Math.Max(1, y1 - y0);
+        }
+
+        private static float RowMean(float[] lum, int width, int x0, int x1, int y)
+        {
+            float sum = 0;
+            int row = y * width;
+            for (int x = x0; x <= x1; x++) sum += lum[row + x];
+            return sum / Math.Max(1, x1 - x0 + 1);
         }
 
         internal static byte[] ResizeRgb24(byte[] source, int sw, int sh, int dw, int dh)

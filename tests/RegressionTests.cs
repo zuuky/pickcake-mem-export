@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Drawing;
 using PixCakeMemExport;
 
 internal static class RegressionTests
@@ -349,6 +350,36 @@ internal static class RegressionTests
             "live view score rewards higher structure correlation");
         Check(LivePreviewMatcher.CombineScore(0.9, 0.8, 16.0) < LivePreviewMatcher.CombineScore(0.9, 0.8, 0.0),
             "live view score penalizes color residual");
+
+        // A detailed finished photo must not be rejected by the seam prefilter.
+        // These are the measured metrics of the new image (thatch/foliage detail).
+        ImageScanner.SeamStats detailedSeam = new ImageScanner.SeamStats();
+        detailedSeam.Mean = 85.83; detailedSeam.Std = 64.6;
+        detailedSeam.AvgGradient = 22.66; detailedSeam.MaxColumn = 47.97; detailedSeam.Prominence = 27.39;
+        Check(ImageScanner.SeamWithinLimits(detailedSeam, false),
+            "seam gate accepts a detailed finished photo in the strict pass");
+        ImageScanner.SeamStats veryDetailed = detailedSeam; veryDetailed.AvgGradient = 40.0;
+        Check(!ImageScanner.SeamWithinLimits(veryDetailed, false) && ImageScanner.SeamWithinLimits(veryDetailed, true),
+            "very detailed photos still fall back to the relaxed seam pass");
+        ImageScanner.SeamStats wrapBand = detailedSeam; wrapBand.AvgGradient = 5.0; wrapBand.MaxColumn = 70.0;
+        Check(!ImageScanner.SeamWithinLimits(wrapBand, false) && ImageScanner.SeamWithinLimits(wrapBand, true),
+            "a strong single-column seam is still filtered by the strict pass");
+        ImageScanner.SeamStats noise = detailedSeam; noise.AvgGradient = 120.0;
+        Check(!ImageScanner.SeamWithinLimits(noise, true), "very noisy memory windows are still rejected");
+
+        // Brightness fallback locates the photo when the gradient component merges
+        // with window UI, as happened with the detailed new image.
+        int capW = 900, capH = 600;
+        byte[] capture = new byte[capW * capH * 3];
+        for (int i = 0; i < capture.Length; i++) capture[i] = 9;
+        byte[] photoPixels = MakePhoto(300, 400, 11);
+        for (int y = 0; y < 400; y++)
+            Buffer.BlockCopy(photoPixels, y * 300 * 3, capture, ((80 + y) * capW + 250) * 3, 300 * 3);
+        Rectangle foundPhoto;
+        bool found = LivePreviewMatcher.TryFindPhotoByBrightness(capture, capW, capH, 0.75, out foundPhoto);
+        Check(found && Math.Abs(foundPhoto.X - 250) <= 2 && Math.Abs(foundPhoto.Y - 80) <= 2
+            && Math.Abs(foundPhoto.Width - 300) <= 2 && Math.Abs(foundPhoto.Height - 400) <= 2,
+            "brightness fallback recovers the displayed photo rectangle");
 
         List<CandidateHit> originalOnly = new List<CandidateHit>();
         originalOnly.Add(Hit(originalRgb, 0x100000, 0.0));

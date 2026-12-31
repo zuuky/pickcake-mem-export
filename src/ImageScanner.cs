@@ -60,7 +60,7 @@ namespace PixCakeMemExport
     /// </summary>
     public static class ImageScanner
     {
-        private struct SeamStats
+        internal struct SeamStats
         {
             public double AvgGradient;
             public double MaxColumn;
@@ -195,7 +195,15 @@ namespace PixCakeMemExport
                     }
                     if (result.FoundOriginal)
                     {
-                        if (levelOriginalOnly == null) levelOriginalOnly = result;
+                        if (result.Image == null)
+                        {
+                            // The strict pass found only rejected partial frames. The
+                            // high-detail pass may still recover the finished frame, so do
+                            // not let an incomplete strict result end the search early.
+                            if (levelOriginalOnly == null) levelOriginalOnly = result;
+                            continue;
+                        }
+                        levelOriginalOnly = result;
                         break;
                     }
                 }
@@ -500,9 +508,20 @@ namespace PixCakeMemExport
             double median = 0;
             if (neighbours.Count > 0) { neighbours.Sort(); median = neighbours[neighbours.Count / 2]; }
             stats.Prominence = maxValue - median;
+            return SeamWithinLimits(stats, relaxed);
+        }
+
+        /// <summary>
+        /// Seam-prefilter limits. The average horizontal gradient is only a detail guard:
+        /// a finished high-detail photo (thatch, foliage, fabric) can legitimately have an
+        /// average neighbour difference above 20/255. The actual wrap detection relies on
+        /// the maximum column gradient and its prominence over nearby columns.
+        /// </summary>
+        internal static bool SeamWithinLimits(SeamStats stats, bool relaxed)
+        {
             if (relaxed)
-                return stats.AvgGradient < 20.0 && stats.MaxColumn < 120.0 && stats.Prominence < 110.0 && stats.Std > 10.0 && stats.Mean > 15.0 && stats.Mean < 245.0;
-            return stats.AvgGradient < 9.0 && stats.MaxColumn < 55.0 && stats.Prominence < 35.0 && stats.Std > 10.0 && stats.Mean > 15.0 && stats.Mean < 245.0;
+                return stats.AvgGradient < 80.0 && stats.MaxColumn < 120.0 && stats.Prominence < 110.0 && stats.Std > 10.0 && stats.Mean > 15.0 && stats.Mean < 245.0;
+            return stats.AvgGradient < 25.0 && stats.MaxColumn < 55.0 && stats.Prominence < 35.0 && stats.Std > 10.0 && stats.Mean > 15.0 && stats.Mean < 245.0;
         }
 
         private static bool IsTorn(ImageVariant v, int width, int height)
