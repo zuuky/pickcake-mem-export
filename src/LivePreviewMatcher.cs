@@ -13,7 +13,10 @@ namespace PixCakeMemExport
     public sealed class LivePreviewMatch
     {
         public bool Captured;
+        public bool PhotoLocated;
         public bool Applied;
+        public bool DisplayIsOriginal;
+        public double DisplayOriginalErrorPercent;
         public string ChosenSha256;
         public double Score;
         public double GrayCorrelation;
@@ -27,10 +30,11 @@ namespace PixCakeMemExport
     /// Orders candidates by what PixCake is actually showing. The live window is
     /// captured read-only with PrintWindow at physical resolution; the photo rectangle
     /// is located from image structure and every candidate is resized to it and scored
-    /// by grayscale structure, edge structure and color residual. This never writes to
-    /// PixCake and never modifies the extracted pixels. When the window is minimized,
-    /// hidden or shows a different photo, ranking is skipped and the caller keeps the
-    /// address-based order.
+    /// by grayscale structure, edge structure and color residual. The displayed photo
+    /// is also compared with the original signature; a view that still matches the
+    /// original is reported as unedited. This never writes to PixCake and never modifies
+    /// the extracted pixels. When no frame matches the live view, or the view cannot be
+    /// read, the caller must not publish the unverified frames.
     /// </summary>
     internal static class LivePreviewMatcher
     {
@@ -61,7 +65,13 @@ namespace PixCakeMemExport
 
         public static bool TryRank(List<ScannedImage> candidates, int pid, out LivePreviewMatch result)
         {
+            return TryRank(candidates, pid, null, out result);
+        }
+
+        public static bool TryRank(List<ScannedImage> candidates, int pid, float[] originalSignature, out LivePreviewMatch result)
+        {
             result = new LivePreviewMatch();
+            result.DisplayOriginalErrorPercent = -1.0;
             if (candidates == null || candidates.Count == 0) return false;
             Bitmap capture = null;
             try
@@ -70,8 +80,7 @@ namespace PixCakeMemExport
                 if (!TryCaptureWindow(pid, out capture, out error))
                 {
                     result.Note = "无法读取 PixCake 当前窗口画面"
-                        + (string.IsNullOrEmpty(error) ? "" : "（" + error + "）")
-                        + "，默认按较新缓冲地址排序。";
+                        + (string.IsNullOrEmpty(error) ? "" : "（" + error + "）") + "。";
                     return false;
                 }
                 result.Captured = true;
@@ -80,9 +89,10 @@ namespace PixCakeMemExport
                 Rectangle photo;
                 if (!TryFindPhotoRectangle(captureRgb, capture.Width, capture.Height, aspect, out photo))
                 {
-                    result.Note = "未能在 PixCake 窗口画面中定位当前照片，默认按较新缓冲地址排序。";
+                    result.Note = "未能在 PixCake 窗口画面中定位当前照片。";
                     return false;
                 }
+                result.PhotoLocated = true;
                 // Both the displayed photo and every candidate must go through the same
                 // resampler. Mixing GDI+ bicubic for one side with bilinear for the other
                 // adds aliasing that narrows the gap between distinct edit states.
@@ -90,6 +100,8 @@ namespace PixCakeMemExport
                 int dw = Math.Max(32, (int)Math.Round(dh * (double)photo.Width / photo.Height));
                 byte[] photoRgb = CropRgb24(captureRgb, capture.Width, capture.Height, photo);
                 byte[] display = ResizeRgb24(photoRgb, photo.Width, photo.Height, dw, dh);
+                if (originalSignature != null && originalSignature.Length == 48 * 36 * 3)
+                    result.DisplayOriginalErrorPercent = DisplaySignatureError(photoRgb, photo.Width, photo.Height, originalSignature);
                 int count = candidates.Count;
                 double[] scores = new double[count];
                 double[] grays = new double[count];
@@ -111,7 +123,15 @@ namespace PixCakeMemExport
                 }
                 if (best < 0 || grays[best] < MinGrayCorrelation || edges[best] < MinEdgeCorrelation)
                 {
-                    result.Note = "PixCake 当前画面与内存候选不够相似（可能正在显示其它图片），未改变默认候选。";
+                    if (result.DisplayOriginalErrorPercent >= 0.0 && result.DisplayOriginalErrorPercent <= 2.0)
+                    {
+                        result.DisplayIsOriginal = true;
+                        result.Note = "PixCake 当前画面与未编辑原图基本一致，尚未生成编辑预览。";
+                    }
+                    else
+                    {
+                        result.Note = "PixCake 当前画面与内存候选不够相似（可能正在显示其它图片或编辑预览尚未生成），未采用这些候选。";
+                    }
                     return false;
                 }
                 int top = best;
@@ -146,7 +166,7 @@ namespace PixCakeMemExport
             }
             catch (Exception ex)
             {
-                result.Note = "画面匹配异常：" + ex.Message + "，默认按较新缓冲地址排序。";
+                result.Note = "画面匹配异常：" + ex.Message + "。";
                 return false;
             }
             finally
@@ -536,6 +556,34 @@ namespace PixCakeMemExport
             int row = y * width;
             for (int x = x0; x <= x1; x++) sum += lum[row + x];
             return sum / Math.Max(1, x1 - x0 + 1);
+        }
+
+        /// <summary>
+        /// Compares the displayed photo rectangle with the original photo's 48x36
+        /// signature. If the display still matches the original, PixCake has not
+        /// produced an edited preview yet.
+        /// </summary>
+        internal static double DisplaySignatureError(byte[] rgb, int w, int h, float[] signature)
+        {
+            if (rgb == null || signature == null || signature.Length != 48 * 36 * 3) return -1.0;
+            if (w < 16 || h < 16) return -1.0;
+            double sum = 0.0;
+            int index = 0;
+            for (int yy = 0; yy < 36; yy++)
+            {
+                int y = (int)(((long)yy * h + h / 2) / 36);
+                if (y >= h) y = h - 1;
+                for (int xx = 0; xx < 48; xx++)
+                {
+                    int x = (int)(((long)xx * w + w / 2) / 48);
+                    if (x >= w) x = w - 1;
+                    int o = (y * w + x) * 3;
+                    sum += Math.Abs(rgb[o] - signature[index++]);
+                    sum += Math.Abs(rgb[o + 1] - signature[index++]);
+                    sum += Math.Abs(rgb[o + 2] - signature[index++]);
+                }
+            }
+            return sum / signature.Length * 100.0 / 255.0;
         }
 
         internal static byte[] ResizeRgb24(byte[] source, int sw, int sh, int dw, int dh)

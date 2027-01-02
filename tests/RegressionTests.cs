@@ -381,6 +381,33 @@ internal static class RegressionTests
             && Math.Abs(foundPhoto.Width - 300) <= 2 && Math.Abs(foundPhoto.Height - 400) <= 2,
             "brightness fallback recovers the displayed photo rectangle");
 
+        // A displayed view that still matches the original signature means PixCake has
+        // not produced an edited preview, so unconfirmed memory windows must not be used.
+        int sigW = 240, sigH = 360;
+        byte[] sigImage = MakePhoto(sigW, sigH, 21);
+        float[] displaySig = new float[48 * 36 * 3];
+        int sigIndex = 0;
+        for (int yy = 0; yy < 36; yy++)
+        {
+            int y = (int)(((long)yy * sigH + sigH / 2) / 36);
+            if (y >= sigH) y = sigH - 1;
+            for (int xx = 0; xx < 48; xx++)
+            {
+                int x = (int)(((long)xx * sigW + sigW / 2) / 48);
+                if (x >= sigW) x = sigW - 1;
+                int o = (y * sigW + x) * 3;
+                displaySig[sigIndex++] = sigImage[o];
+                displaySig[sigIndex++] = sigImage[o + 1];
+                displaySig[sigIndex++] = sigImage[o + 2];
+            }
+        }
+        Check(LivePreviewMatcher.DisplaySignatureError(sigImage, sigW, sigH, displaySig) < 0.01,
+            "display signature comparison recognizes an unchanged original view");
+        byte[] changedImage = (byte[])sigImage.Clone();
+        for (int i = 0; i < changedImage.Length; i++) changedImage[i] = Clamp(changedImage[i] * 0.55 + 10);
+        Check(LivePreviewMatcher.DisplaySignatureError(changedImage, sigW, sigH, displaySig) > 2.0,
+            "display signature comparison flags a materially changed view");
+
         List<CandidateHit> originalOnly = new List<CandidateHit>();
         originalOnly.Add(Hit(originalRgb, 0x100000, 0.0));
         ScanOutcome only = ImageScanner.Analyze(originalOnly, width, height);

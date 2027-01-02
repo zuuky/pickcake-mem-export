@@ -80,7 +80,9 @@ namespace PixCakeMemExport
         private string lastLiveMatchKey;
         private string lastLiveMatchSha;
         private bool lastLiveMatchApplied;
+        private bool lastLiveMatchRejected;
         private string lastLiveMatchNote;
+        private string lastLiveMatchSummary;
         private DateTime lastLiveMatchAttemptUtc = DateTime.MinValue;
         private const int FullScanEvery = 10;
 
@@ -231,7 +233,9 @@ namespace PixCakeMemExport
                             lastLiveMatchKey = null;
                             lastLiveMatchSha = null;
                             lastLiveMatchApplied = false;
+                            lastLiveMatchRejected = false;
                             lastLiveMatchNote = null;
+                            lastLiveMatchSummary = null;
                             lastLiveMatchAttemptUtc = DateTime.MinValue;
                             message = "PixCake 进程已更换，等待新进程结果...";
                             Monitor.PulseAll(sync);
@@ -284,8 +288,12 @@ namespace PixCakeMemExport
                             ? outcome.Candidates
                             : new List<ScannedImage>(new ScannedImage[] { outcome.Image });
                         ApplyLiveViewMatch(scannedCandidates, pid, outcome);
-                        artifacts = BuildArtifacts(scannedCandidates, pid, DateTime.UtcNow);
-                        if (artifacts.Count > 0) artifact = artifacts[0];
+                        if (outcome.Edited && outcome.Image != null && outcome.Candidates != null
+                            && outcome.Candidates.Count > 0)
+                        {
+                            artifacts = BuildArtifacts(scannedCandidates, pid, DateTime.UtcNow);
+                            if (artifacts.Count > 0) artifact = artifacts[0];
+                        }
                     }
                     errorStreak = 0;
                     lock (sync)
@@ -378,16 +386,30 @@ namespace PixCakeMemExport
             // while PixCake was minimized) so a later visible window can still win.
             bool retryFailed = !lastLiveMatchApplied && string.IsNullOrEmpty(lastLiveMatchSha)
                 && (DateTime.UtcNow - lastLiveMatchAttemptUtc).TotalSeconds >= 5.0;
-            if (candidates.Count > 1 && (key != lastLiveMatchKey || retryFailed))
+            if (key != lastLiveMatchKey || retryFailed)
             {
                 lastLiveMatchKey = key;
                 lastLiveMatchAttemptUtc = DateTime.UtcNow;
                 LivePreviewMatch match;
-                bool matched = LivePreviewMatcher.TryRank(candidates, pid, out match);
+                bool matched = LivePreviewMatcher.TryRank(candidates, pid, original.Signature, out match);
                 lastLiveMatchApplied = matched;
                 lastLiveMatchSha = matched ? match.ChosenSha256 : null;
                 lastLiveMatchNote = match.Note;
-                if (matched) outcome.Image = candidates[0];
+                lastLiveMatchRejected = !matched;
+                if (matched)
+                {
+                    lastLiveMatchSummary = null;
+                    outcome.Image = candidates[0];
+                }
+                else
+                {
+                    // The live window was read (or could not be read) and no memory
+                    // frame could be confirmed as the current view. Never publish
+                    // those frames: misaligned windows of a larger buffer can look
+                    // like a full photo but are not what PixCake is displaying.
+                    lastLiveMatchSummary = BuildRejectedSummary(match);
+                    ApplyRejectedOutcome(outcome, lastLiveMatchSummary);
+                }
             }
             else if (lastLiveMatchApplied && !string.IsNullOrEmpty(lastLiveMatchSha))
             {
@@ -402,9 +424,36 @@ namespace PixCakeMemExport
                 }
                 if (index >= 0) outcome.Image = candidates[0];
             }
+            else if (lastLiveMatchRejected && !string.IsNullOrEmpty(lastLiveMatchSummary))
+            {
+                ApplyRejectedOutcome(outcome, lastLiveMatchSummary);
+            }
             // Keep the same explanation on every scan, including cached matches, so
             // the status line does not alternate between address-order and view-match text.
-            if (!string.IsNullOrEmpty(lastLiveMatchNote)) outcome.Summary = outcome.Summary + " " + lastLiveMatchNote;
+            if (outcome.Edited && !string.IsNullOrEmpty(lastLiveMatchNote))
+                outcome.Summary = outcome.Summary + " " + lastLiveMatchNote;
+        }
+
+        private static string BuildRejectedSummary(LivePreviewMatch match)
+        {
+            if (!match.Captured)
+                return "无法读取 PixCake 当前窗口画面，无法确认内存中的候选是否为当前画面，因此未输出结果。请恢复 PixCake 窗口（不要最小化）后重新扫描。";
+            if (!match.PhotoLocated)
+                return "已读取 PixCake 窗口，但未能定位当前照片，无法确认内存候选。请保持 PixCake 窗口可见后重新扫描。";
+            if (match.DisplayIsOriginal)
+                return "PixCake 当前显示的是未编辑的原图（画面与原图签名误差 "
+                    + match.DisplayOriginalErrorPercent.ToString("0.00", CultureInfo.InvariantCulture)
+                    + "%），尚未生成编辑预览。请在 PixCake 中应用一次编辑（调整滑块或选择预设）后重新扫描。";
+            return "已读取 PixCake 当前画面，但内存中找到的帧与当前画面不一致，未采用这些帧。请确认 PixCake 已完成渲染后重新扫描；若当前尚未编辑，请先应用一次编辑。";
+        }
+
+        private static void ApplyRejectedOutcome(ScanOutcome outcome, string summary)
+        {
+            outcome.Edited = false;
+            outcome.FoundOriginal = true;
+            outcome.Image = null;
+            outcome.Candidates = null;
+            outcome.Summary = summary;
         }
 
         private static string BuildLiveMatchKey(List<ScannedImage> candidates)
