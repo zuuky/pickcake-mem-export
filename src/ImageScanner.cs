@@ -493,8 +493,16 @@ namespace PixCakeMemExport
             stats.Std = Math.Sqrt(variance);
             stats.AvgGradient = sumGrad / (width - 1) / totalRows;
             double maxValue = -1;
-            int maxIndex = 0;
-            for (int x = 0; x < width - 1; x++)
+            // A real photo may have a dark border on its outer edge (the source PNG
+            // here has one on the right). A border gradient is not a wrap seam, so
+            // evaluate the maximum column and its prominence only inside a small
+            // edge margin. The average gradient and frame checks still use the whole frame.
+            int margin = SeamEdgeMargin(width);
+            int searchStart = margin;
+            int searchEnd = width - 2 - margin;
+            if (searchEnd < searchStart) { searchStart = 0; searchEnd = width - 2; }
+            int maxIndex = searchStart;
+            for (int x = searchStart; x <= searchEnd; x++)
             {
                 double value = colSums[x] / totalRows;
                 colSums[x] = value;
@@ -502,7 +510,7 @@ namespace PixCakeMemExport
             }
             stats.MaxColumn = maxValue;
             List<double> neighbours = new List<double>();
-            int lo = Math.Max(0, maxIndex - 20), hi = Math.Min(width - 2, maxIndex + 20);
+            int lo = Math.Max(searchStart, maxIndex - 20), hi = Math.Min(searchEnd, maxIndex + 20);
             for (int x = lo; x <= hi; x++)
                 if (Math.Abs(x - maxIndex) > 2) neighbours.Add(colSums[x]);
             double median = 0;
@@ -522,6 +530,12 @@ namespace PixCakeMemExport
             if (relaxed)
                 return stats.AvgGradient < 80.0 && stats.MaxColumn < 120.0 && stats.Prominence < 110.0 && stats.Std > 10.0 && stats.Mean > 15.0 && stats.Mean < 245.0;
             return stats.AvgGradient < 25.0 && stats.MaxColumn < 55.0 && stats.Prominence < 35.0 && stats.Std > 10.0 && stats.Mean > 15.0 && stats.Mean < 245.0;
+        }
+
+        /// <summary>Outer columns ignored when looking for a vertical wrap seam.</summary>
+        internal static int SeamEdgeMargin(int width)
+        {
+            return Math.Max(4, width / 100);
         }
 
         private static bool IsTorn(ImageVariant v, int width, int height)

@@ -367,6 +367,17 @@ internal static class RegressionTests
         ImageScanner.SeamStats noise = detailedSeam; noise.AvgGradient = 120.0;
         Check(!ImageScanner.SeamWithinLimits(noise, true), "very noisy memory windows are still rejected");
 
+        // A legitimate dark border on the source image must not be mistaken for a seam.
+        // The measured interior of the AI-color preview is clean (max column 22.27).
+        Check(ImageScanner.SeamEdgeMargin(2267) >= 4
+            && 2264 > 2267 - 2 - ImageScanner.SeamEdgeMargin(2267),
+            "seam column search ignores the outer image border");
+        ImageScanner.SeamStats borderedSeam = new ImageScanner.SeamStats();
+        borderedSeam.Mean = 206.82; borderedSeam.Std = 42.59;
+        borderedSeam.AvgGradient = 3.25; borderedSeam.MaxColumn = 22.27; borderedSeam.Prominence = 20.29;
+        Check(ImageScanner.SeamWithinLimits(borderedSeam, false),
+            "a finished image with a dark outer border passes the seam gate on its interior");
+
         // Brightness fallback locates the photo when the gradient component merges
         // with window UI, as happened with the detailed new image.
         int capW = 900, capH = 600;
@@ -380,6 +391,45 @@ internal static class RegressionTests
         Check(found && Math.Abs(foundPhoto.X - 250) <= 2 && Math.Abs(foundPhoto.Y - 80) <= 2
             && Math.Abs(foundPhoto.Width - 300) <= 2 && Math.Abs(foundPhoto.Height - 400) <= 2,
             "brightness fallback recovers the displayed photo rectangle");
+
+        // Zooming out moves the displayed photo below the canvas middle. Detection
+        // must locate it by its own bright run, not by assuming a central row.
+        int lowerW = 900, lowerH = 1000;
+        byte[] lowerCapture = new byte[lowerW * lowerH * 3];
+        for (int i = 0; i < lowerCapture.Length; i++) lowerCapture[i] = 9;
+        byte[] lowerPhoto = MakePhoto(300, 400, 12);
+        for (int y = 0; y < 400; y++)
+            Buffer.BlockCopy(lowerPhoto, y * 300 * 3, lowerCapture, ((520 + y) * lowerW + 250) * 3, 300 * 3);
+        Rectangle lowerFound;
+        bool lowerOk = LivePreviewMatcher.TryFindPhotoByBrightness(lowerCapture, lowerW, lowerH, 0.75, out lowerFound);
+        Check(lowerOk && Math.Abs(lowerFound.X - 250) <= 2 && Math.Abs(lowerFound.Y - 520) <= 2
+            && Math.Abs(lowerFound.Width - 300) <= 2 && Math.Abs(lowerFound.Height - 400) <= 2,
+            "brightness fallback locates a zoomed-out photo below the vertical middle");
+
+        // A zoomed-in photo is clipped by the canvas. The visible region must be
+        // compared against the matching top/bottom or left/right candidate crop.
+        List<Rectangle> zoomHypotheses = LivePreviewMatcher.BuildCropHypotheses(new Rectangle(0, 0, 976, 740), 2267, 3000);
+        Check(zoomHypotheses.Count == 2 && zoomHypotheses[0].Width == 2267
+            && Math.Abs(zoomHypotheses[0].Height - 1719) <= 1 && zoomHypotheses[0].Y == 0
+            && zoomHypotheses[1].Y + zoomHypotheses[1].Height == 3000,
+            "zoomed display produces top and bottom candidate crop hypotheses");
+        List<Rectangle> narrowHypotheses = LivePreviewMatcher.BuildCropHypotheses(new Rectangle(0, 0, 400, 600), 300, 400);
+        Check(narrowHypotheses.Count == 2 && narrowHypotheses[0].Height == 400
+            && Math.Abs(narrowHypotheses[0].Width - 267) <= 1 && narrowHypotheses[0].X == 0
+            && narrowHypotheses[1].X + narrowHypotheses[1].Width == 300,
+            "horizontally clipped display produces left and right candidate crop hypotheses");
+        List<Rectangle> fullHypotheses = LivePreviewMatcher.BuildCropHypotheses(new Rectangle(0, 0, 300, 400), 300, 400);
+        Check(fullHypotheses.Count == 1 && fullHypotheses[0].Width == 300 && fullHypotheses[0].Height == 400,
+            "a fully visible photo uses the complete candidate");
+
+        byte[] regionSource = MakePhoto(120, 180, 23);
+        byte[] regionResize = LivePreviewMatcher.ResizeRgb24Region(regionSource, 120, 180,
+            new Rectangle(0, 0, 120, 180), 60, 90);
+        byte[] directResize = LivePreviewMatcher.ResizeRgb24(regionSource, 120, 180, 60, 90);
+        bool sameResize = regionResize.Length == directResize.Length;
+        for (int i = 0; sameResize && i < regionResize.Length; i++)
+            if (regionResize[i] != directResize[i]) sameResize = false;
+        Check(sameResize, "region resize matches full resize when the whole image is used");
 
         // A displayed view that still matches the original signature means PixCake has
         // not produced an edited preview, so unconfirmed memory windows must not be used.

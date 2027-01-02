@@ -439,12 +439,12 @@ namespace PixCakeMemExport
             if (!match.Captured)
                 return "无法读取 PixCake 当前窗口画面，无法确认内存中的候选是否为当前画面，因此未输出结果。请恢复 PixCake 窗口（不要最小化）后重新扫描。";
             if (!match.PhotoLocated)
-                return "已读取 PixCake 窗口，但未能定位当前照片，无法确认内存候选。请保持 PixCake 窗口可见后重新扫描。";
+                return "已读取 PixCake 窗口，但未能定位当前照片，无法确认内存候选。请保持 PixCake 窗口可见，并点击 PixCake 的“合适”让整张照片显示后重新扫描。";
             if (match.DisplayIsOriginal)
                 return "PixCake 当前显示的是未编辑的原图（画面与原图签名误差 "
                     + match.DisplayOriginalErrorPercent.ToString("0.00", CultureInfo.InvariantCulture)
                     + "%），尚未生成编辑预览。请在 PixCake 中应用一次编辑（调整滑块或选择预设）后重新扫描。";
-            return "已读取 PixCake 当前画面，但内存中找到的帧与当前画面不一致，未采用这些帧。请确认 PixCake 已完成渲染后重新扫描；若当前尚未编辑，请先应用一次编辑。";
+            return "已读取 PixCake 当前画面，但内存中找到的帧与当前画面不一致，未采用这些帧。请确认 PixCake 已完成渲染后重新扫描；若照片被放大或裁切，请点击 PixCake 的“合适”让整张照片可见；若当前尚未编辑，请先应用一次编辑。";
         }
 
         private static void ApplyRejectedOutcome(ScanOutcome outcome, string summary)

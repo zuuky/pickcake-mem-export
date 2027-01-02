@@ -80,7 +80,7 @@ def main():
 
         health = wait_health(base)
         check(health.get('ok') is True, 'health is ok')
-        check(health.get('version') == '3.2.19', 'health version matches current release')
+        check(health.get('version') == '3.2.20', 'health version matches current release')
         check('templatesDirectory' not in health, 'removed template cache setting is absent from health')
 
         status, _, body = request(base, 'POST', '/v1/sessions',

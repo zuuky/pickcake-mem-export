@@ -87,7 +87,8 @@ namespace PixCakeMemExport
                 byte[] captureRgb = BitmapToRgb24(capture);
                 double aspect = (double)candidates[0].Width / Math.Max(1, candidates[0].Height);
                 Rectangle photo;
-                if (!TryFindPhotoRectangle(captureRgb, capture.Width, capture.Height, aspect, out photo))
+                bool fullPhoto = TryFindPhotoRectangle(captureRgb, capture.Width, capture.Height, aspect, out photo);
+                if (!fullPhoto && !TryFindVisiblePhotoRect(captureRgb, capture.Width, capture.Height, out photo))
                 {
                     result.Note = "未能在 PixCake 窗口画面中定位当前照片。";
                     return false;
@@ -97,10 +98,24 @@ namespace PixCakeMemExport
                 // resampler. Mixing GDI+ bicubic for one side with bilinear for the other
                 // adds aliasing that narrows the gap between distinct edit states.
                 int dh = ComparisonHeight;
-                int dw = Math.Max(32, (int)Math.Round(dh * (double)photo.Width / photo.Height));
+                int dw;
+                if (fullPhoto)
+                {
+                    dw = Math.Max(32, (int)Math.Round(dh * (double)photo.Width / photo.Height));
+                }
+                else if (photo.Width >= photo.Height)
+                {
+                    dw = ComparisonHeight;
+                    dh = Math.Max(32, (int)Math.Round((double)dw * photo.Height / photo.Width));
+                }
+                else
+                {
+                    dw = Math.Max(32, (int)Math.Round((double)dh * photo.Width / photo.Height));
+                }
                 byte[] photoRgb = CropRgb24(captureRgb, capture.Width, capture.Height, photo);
                 byte[] display = ResizeRgb24(photoRgb, photo.Width, photo.Height, dw, dh);
-                if (originalSignature != null && originalSignature.Length == 48 * 36 * 3)
+                // Comparing a clipped view with the original signature would be invalid.
+                if (fullPhoto && originalSignature != null && originalSignature.Length == 48 * 36 * 3)
                     result.DisplayOriginalErrorPercent = DisplaySignatureError(photoRgb, photo.Width, photo.Height, originalSignature);
                 int count = candidates.Count;
                 double[] scores = new double[count];
@@ -108,6 +123,7 @@ namespace PixCakeMemExport
                 double[] edges = new double[count];
                 double[] residuals = new double[count];
                 int best = -1;
+                bool anyHypothesis = false;
                 for (int i = 0; i < count; i++)
                 {
                     scores[i] = double.NegativeInfinity;
@@ -115,11 +131,47 @@ namespace PixCakeMemExport
                     ScannedImage candidate = candidates[i];
                     if (candidate == null || candidate.Rgb == null || candidate.Width <= 0 || candidate.Height <= 0) continue;
                     if ((long)candidate.Width * candidate.Height * 3 > candidate.Rgb.LongLength) continue;
-                    byte[] resized = ResizeRgb24(candidate.Rgb, candidate.Width, candidate.Height, dw, dh);
-                    double gray, edge, residual;
-                    double score = ScoreRgb24(resized, display, dw, dh, out gray, out edge, out residual);
-                    scores[i] = score; grays[i] = gray; edges[i] = edge; residuals[i] = residual;
-                    if (best < 0 || score > scores[best]) best = i;
+                    List<Rectangle> hypotheses;
+                    if (fullPhoto)
+                    {
+                        hypotheses = new List<Rectangle>();
+                        hypotheses.Add(new Rectangle(0, 0, candidate.Width, candidate.Height));
+                    }
+                    else
+                    {
+                        hypotheses = BuildCropHypotheses(photo, candidate.Width, candidate.Height);
+                    }
+                    if (hypotheses.Count == 0) continue;
+                    anyHypothesis = true;
+                    double bestScore = double.NegativeInfinity;
+                    double bestGray = 0.0, bestEdge = 0.0, bestResidual = 255.0;
+                    foreach (Rectangle region in hypotheses)
+                    {
+                        byte[] resized = ResizeRgb24Region(candidate.Rgb, candidate.Width, candidate.Height, region, dw, dh);
+                        double gray, edge, residual;
+                        double score = ScoreRgb24(resized, display, dw, dh, out gray, out edge, out residual);
+                        if (score > bestScore)
+                        {
+                            bestScore = score; bestGray = gray; bestEdge = edge; bestResidual = residual;
+                        }
+                    }
+                    scores[i] = bestScore; grays[i] = bestGray; edges[i] = bestEdge; residuals[i] = bestResidual;
+                    if (best < 0 || bestScore > scores[best]) best = i;
+                }
+                if (!anyHypothesis)
+                {
+                    result.Note = "PixCake 当前照片被放大并裁切，无法确认完整画面；请点击 PixCake 的“合适”让整张照片可见后重新扫描。";
+                    return false;
+                }
+                if (best >= 0)
+                {
+                    // Keep the best candidate's measurements even when it fails the
+                    // acceptance thresholds, so callers and diagnostics can see why.
+                    result.ChosenSha256 = candidates[best].Sha256;
+                    result.Score = scores[best];
+                    result.GrayCorrelation = grays[best];
+                    result.EdgeCorrelation = edges[best];
+                    result.ColorResidual = residuals[best];
                 }
                 if (best < 0 || grays[best] < MinGrayCorrelation || edges[best] < MinEdgeCorrelation)
                 {
@@ -127,6 +179,10 @@ namespace PixCakeMemExport
                     {
                         result.DisplayIsOriginal = true;
                         result.Note = "PixCake 当前画面与未编辑原图基本一致，尚未生成编辑预览。";
+                    }
+                    else if (!fullPhoto)
+                    {
+                        result.Note = "PixCake 照片被放大或裁切后与内存候选不够相似，未采用这些候选；请点击 PixCake 的“合适”让整张照片可见后重新扫描。";
                     }
                     else
                     {
@@ -494,8 +550,26 @@ namespace PixCakeMemExport
         internal static bool TryFindPhotoByBrightness(byte[] rgb, int w, int h, double expectedAspect, out Rectangle photo)
         {
             photo = Rectangle.Empty;
+            if (expectedAspect <= 0.05) return false;
+            Rectangle visible;
+            if (!TryFindVisiblePhotoRect(rgb, w, h, out visible)) return false;
+            int height = (int)Math.Round(visible.Width / expectedAspect);
+            if (height < h * 8 / 100 || visible.Y + height > h) return false;
+            if (visible.Height < height * 50 / 100) return false;
+            photo = new Rectangle(visible.X, visible.Y, visible.Width, height);
+            return true;
+        }
+
+        /// <summary>
+        /// Finds the visible photo rectangle on the dark canvas without assuming the
+        /// whole photo is in view. Column and row extents are the longest bright runs,
+        /// so the photo can be anywhere in the canvas when the user zooms or pans.
+        /// </summary>
+        internal static bool TryFindVisiblePhotoRect(byte[] rgb, int w, int h, out Rectangle visible)
+        {
+            visible = Rectangle.Empty;
             if (rgb == null || rgb.Length < w * h * 3) return false;
-            if (w < 200 || h < 200 || expectedAspect <= 0.05) return false;
+            if (w < 200 || h < 200) return false;
             float[] lum = new float[w * h];
             int[] histogram = new int[256];
             for (int i = 0, o = 0; i < lum.Length; i++, o += 3)
@@ -506,7 +580,7 @@ namespace PixCakeMemExport
             }
             int background = 0;
             for (int i = 1; i < 256; i++) if (histogram[i] > histogram[background]) background = i;
-            int yTop = h * 12 / 100, yBottom = h * 86 / 100;
+            int yTop = h * 9 / 100, yBottom = h * 90 / 100;
             int xMin = w * 2 / 100, xMax = w * 72 / 100;
             if (yBottom <= yTop || xMax <= xMin) return false;
             float columnThreshold = background + 10f;
@@ -529,18 +603,64 @@ namespace PixCakeMemExport
             if (bestStart < 0) return false;
             int width = bestEnd - bestStart + 1;
             if (width < w * 8 / 100) return false;
-            // Find the top edge by walking up from the middle of the photo until the
-            // canvas background appears; UI above the canvas stays separated by it.
-            int midRow = (yTop + yBottom) / 2;
+            // Vertical extent: longest bright run inside the detected photo columns.
             float rowThreshold = background + 6f;
-            int top = midRow;
-            while (top > 0 && RowMean(lum, w, bestStart, bestEnd, top - 1) > rowThreshold) top--;
-            if (top < h * 3 / 100) top = h * 3 / 100;
-            int height = (int)Math.Round(width / expectedAspect);
-            if (height < h * 8 / 100 || top + height > h) return false;
-            if (RowMean(lum, w, bestStart, bestEnd, top + height / 2) <= rowThreshold) return false;
-            photo = new Rectangle(bestStart, top, width, height);
+            int bestTop = -1, bestBottom = -1;
+            int rowGapLimit = Math.Max(2, h * 3 / 1000);
+            // Stop at the canvas bottom: below ~90% is the filmstrip/toolbar UI,
+            // which must never be merged into the visible photo height.
+            int yStart = h * 3 / 100, yEnd = h * 90 / 100;
+            int y = yStart;
+            while (y < yEnd)
+            {
+                if (RowMean(lum, w, bestStart, bestEnd, y) <= rowThreshold) { y++; continue; }
+                int start = y, last = y, gap = 0;
+                y++;
+                while (y < yEnd)
+                {
+                    if (RowMean(lum, w, bestStart, bestEnd, y) > rowThreshold) { last = y; gap = 0; }
+                    else { gap++; if (gap > rowGapLimit) break; }
+                    y++;
+                }
+                if (last - start > bestBottom - bestTop) { bestTop = start; bestBottom = last; }
+            }
+            if (bestTop < 0) return false;
+            visible = new Rectangle(bestStart, bestTop, width, bestBottom - bestTop + 1);
             return true;
+        }
+
+        /// <summary>
+        /// Candidate regions to compare with a visible photo rectangle. When the user
+        /// zooms in, the photo is clipped by the canvas. If the visible width is complete,
+        /// the candidate is cropped to its top or bottom; if the visible height is complete,
+        /// it is cropped to its left or right. The score decides which anchor is real.
+        /// </summary>
+        internal static List<Rectangle> BuildCropHypotheses(Rectangle visible, int candidateWidth, int candidateHeight)
+        {
+            List<Rectangle> hypotheses = new List<Rectangle>();
+            if (visible.Width < 8 || visible.Height < 8 || candidateWidth < 8 || candidateHeight < 8) return hypotheses;
+            double visibleAspect = (double)visible.Width / visible.Height;
+            double candidateAspect = (double)candidateWidth / candidateHeight;
+            if (Math.Abs(visibleAspect - candidateAspect) <= candidateAspect * 0.04)
+            {
+                hypotheses.Add(new Rectangle(0, 0, candidateWidth, candidateHeight));
+                return hypotheses;
+            }
+            if (visibleAspect > candidateAspect)
+            {
+                int cropHeight = (int)Math.Round((double)candidateWidth * visible.Height / visible.Width);
+                if (cropHeight <= 0 || cropHeight >= candidateHeight) return hypotheses;
+                hypotheses.Add(new Rectangle(0, 0, candidateWidth, cropHeight));
+                hypotheses.Add(new Rectangle(0, candidateHeight - cropHeight, candidateWidth, cropHeight));
+            }
+            else
+            {
+                int cropWidth = (int)Math.Round((double)candidateHeight * visible.Width / visible.Height);
+                if (cropWidth <= 0 || cropWidth >= candidateWidth) return hypotheses;
+                hypotheses.Add(new Rectangle(0, 0, cropWidth, candidateHeight));
+                hypotheses.Add(new Rectangle(candidateWidth - cropWidth, 0, cropWidth, candidateHeight));
+            }
+            return hypotheses;
         }
 
         private static float ColumnMean(float[] lum, int width, int x, int y0, int y1)
@@ -588,26 +708,35 @@ namespace PixCakeMemExport
 
         internal static byte[] ResizeRgb24(byte[] source, int sw, int sh, int dw, int dh)
         {
+            return ResizeRgb24Region(source, sw, sh, new Rectangle(0, 0, sw, sh), dw, dh);
+        }
+
+        internal static byte[] ResizeRgb24Region(byte[] source, int sw, int sh, Rectangle region, int dw, int dh)
+        {
             byte[] dest = new byte[dw * dh * 3];
+            int rx = Math.Max(0, Math.Min(sw - 1, region.X));
+            int ry = Math.Max(0, Math.Min(sh - 1, region.Y));
+            int rw = Math.Max(1, Math.Min(sw - rx, region.Width));
+            int rh = Math.Max(1, Math.Min(sh - ry, region.Height));
             int[] x0 = new int[dw], x1 = new int[dw];
             float[] wx = new float[dw];
             for (int x = 0; x < dw; x++)
             {
-                double sx = (x + 0.5) * sw / dw - 0.5;
+                double sx = rx + (x + 0.5) * rw / dw - 0.5;
                 int ix = (int)Math.Floor(sx);
                 float fx = (float)(sx - ix);
-                if (ix < 0) { ix = 0; fx = 0; }
-                if (ix >= sw - 1) { ix = sw - 1; fx = 0; }
-                x0[x] = ix; x1[x] = Math.Min(sw - 1, ix + 1); wx[x] = fx;
+                if (ix < rx) { ix = rx; fx = 0; }
+                if (ix >= rx + rw - 1) { ix = rx + rw - 1; fx = 0; }
+                x0[x] = ix; x1[x] = Math.Min(rx + rw - 1, ix + 1); wx[x] = fx;
             }
             for (int y = 0; y < dh; y++)
             {
-                double sy = (y + 0.5) * sh / dh - 0.5;
+                double sy = ry + (y + 0.5) * rh / dh - 0.5;
                 int iy = (int)Math.Floor(sy);
                 float fy = (float)(sy - iy);
-                if (iy < 0) { iy = 0; fy = 0; }
-                if (iy >= sh - 1) { iy = sh - 1; fy = 0; }
-                int iy1 = Math.Min(sh - 1, iy + 1);
+                if (iy < ry) { iy = ry; fy = 0; }
+                if (iy >= ry + rh - 1) { iy = ry + rh - 1; fy = 0; }
+                int iy1 = Math.Min(ry + rh - 1, iy + 1);
                 int row0 = iy * sw * 3, row1 = iy1 * sw * 3;
                 int dstRow = y * dw * 3;
                 for (int x = 0; x < dw; x++)
